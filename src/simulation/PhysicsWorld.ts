@@ -1,4 +1,5 @@
 import type { Vec2 } from '../core/vec2';
+import type { HoleSpec } from './holes';
 
 /**
  * Engine-agnostic physics contract. Everything is in centimetres, seconds
@@ -34,6 +35,17 @@ export interface CollisionEvent {
 
 export type CollisionListener = (event: CollisionEvent) => void;
 
+export interface CaptureEvent {
+  readonly marbleId: string;
+  readonly holeId: string;
+  /** Where the marble was when it dropped (cm). */
+  readonly position: Vec2;
+  /** Its speed at that moment (cm/s). */
+  readonly speed: number;
+}
+
+export type CaptureListener = (event: CaptureEvent) => void;
+
 export interface WorldBounds {
   readonly minX: number;
   readonly maxX: number;
@@ -59,6 +71,8 @@ export interface PhysicsTuning {
 export interface PhysicsWorldOptions {
   readonly bounds: WorldBounds;
   readonly tuning: PhysicsTuning;
+  /** Holes in the floor (the gaddha). Captured marbles leave the world. */
+  readonly holes?: readonly HoleSpec[];
 }
 
 export interface PhysicsWorld {
@@ -81,6 +95,11 @@ export interface PhysicsWorld {
   isAtRest(): boolean;
   /** Subscribes to collisions; returns an unsubscribe function. */
   onCollision(listener: CollisionListener): () => void;
+  /**
+   * Subscribes to marbles dropping into a hole; returns an unsubscribe function.
+   * The marble has already been removed from the world when the listener runs.
+   */
+  onCapture(listener: CaptureListener): () => void;
   /** Removes all marbles (the boundary stays). */
   clear(): void;
   destroy(): void;

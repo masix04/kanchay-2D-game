@@ -2,11 +2,12 @@
 
 This is the reference specification for the game's rules. Any version of the
 game — this HTML5 build or a future 3D build — should behave as described here.
-Numeric values are defaults from `src/core/MatchRules.ts` and can be configured.
+Numeric values are defaults from `src/core/MatchRules.ts` and can be configured;
+the setting that controls each rule is shown in `code`.
 
 ## Setup
 
-- Two players (default: **Ahmed** and **Ayesha**), each with their own striker marble.
+- Two players (default: **Shan** and **Asfand**), each with their own striker marble.
 - **7 target marbles** are placed inside a chalk circle, arranged in one of three layouts:
   - **Classic** — a plus-shaped cross around the gaddha.
   - **Gate** — two rows forming a gate in front of the gaddha, with one guard behind it.
@@ -15,8 +16,11 @@ Numeric values are defaults from `src/core/MatchRules.ts` and can be configured.
 
 ## Turns and shots
 
-- The match has **12 shared shots**. Players alternate every shot (6 each). **Ahmed shoots first.**
-- Scoring does **not** give an extra shot; the turn always passes to the other player.
+- The match has **12 shared shots** (`sharedShots`). Players alternate every shot (6 each).
+- **Alternate break:** Shan shoots first in the first match; after every finished match
+  the other player shoots first in the next one.
+- Scoring does **not** give an extra shot; the turn always passes to the other player
+  (`extraShotOnScore: false`).
 - Before each shot, the active player places their striker anywhere on the
   **shooting ring**, just outside the chalk circle.
 - Only the active player's striker is in play.
@@ -27,26 +31,60 @@ Numeric values are defaults from `src/core/MatchRules.ts` and can be configured.
 
 | Event | Points |
 |---|---|
-| Target marble comes to rest with its centre **outside** the chalk circle (knockout) | **+1** |
-| Target marble drops into the **gaddha** | **+3** |
+| Target marble comes to rest with its centre **outside** the chalk circle (knockout) | **+1** (`knockoutPoints`) |
+| Target marble drops into the **gaddha** | **+3** (`gaddhaPoints`) |
 
+- Knockouts are judged where the marble **finally stops**: one that leaves the circle
+  and rolls back in does not count.
+- A marble exactly on the chalk line is still in.
 - Scored marbles are removed from play.
 - One shot can score several marbles; each scores separately.
-- A marble can never be scored twice.
+- A marble can never earn points twice.
+
+## The gaddha
+
+- The ground slopes into the gaddha: a marble that stops on its rim rolls in.
+- A marble whose centre passes over the hole drops in if it is moving slowly;
+  a fast marble skips across. (Tuning: `GADDHA_PHYSICS` in `src/config/gameConfig.ts`.)
 
 ## Fouls
 
-- **Striker falls into the gaddha:** foul. The shot is used up and nothing scored on that shot counts.
+- **Striker falls into the gaddha:** foul (`strikerInGaddhaIsFoul`). The shot is used up
+  and nothing scored on that shot counts.
+- Target marbles knocked out or sunk on a foul shot **go back into the circle**
+  (`foulReturnsMarbles`): each returns to its starting spot, or to the nearest free spot
+  if another marble is there. Returned marbles are never placed on the gaddha's rim.
+  *Why:* otherwise a leading player could foul on purpose to clear marbles and run out the game.
 
 ## End of the match
 
-1. A player who reaches **5 points** wins immediately.
-2. If every target marble has been cleared, the higher score wins.
-3. If all 12 shots are used, the higher score wins.
-4. If the scores are level when the shots run out: **sudden death**, with one shot each
-   (Ahmed first) until one player leads after a pair of shots.
+1. **Winning score.** Reaching **5 points** (`winningScore`) wins, with **equal turns**
+   (`equalTurns`): if the player who reached 5 has taken one more shot than the opponent,
+   the opponent first gets a **reply shot**. The higher score after the reply wins;
+   if the reply levels the scores, the match goes to sudden death.
+   No reply is possible if the winning shot cleared the last marble.
+2. **Marbles cleared.** If every target marble has been cleared, the higher score wins.
+   With the default points this can never be level (7 marbles worth 1 or 3 always add up
+   to an odd total). With custom rules, a level clear **re-racks** all 7 marbles and
+   play continues — regular shots if any remain, otherwise sudden death.
+3. **Shots used up.** If all 12 shots are used, the higher score wins.
+4. **Sudden death** (`tieBreak: 'sudden-death'`) when the scores are level: one shot each,
+   the match's first shooter first, until one player leads after a complete pair.
+   Sudden death never gives extra shots. If the marbles run out during sudden death,
+   a player who is ahead wins; if level, the marbles are re-racked.
 
-## Open details to settle during Milestone 3
+With `tieBreak: 'draw'`, any level finish is a draw instead of sudden death or a re-rack.
 
-- Sudden death if no target marbles remain while scores are tied (proposed: declare a draw).
-- Knocked-out marbles that roll back into the circle before stopping are judged by where they finally stop (proposed).
+## Design notes (Milestone 3)
+
+These decisions were checked by simulating hundreds of matches headlessly with the real
+physics and a computer player with human-like aim (a few degrees of error):
+
+- **Scoring pace:** matches last about 9 shots; roughly half of all shots score, with about
+  one gaddha per match. Most matches end by someone reaching 5. The agreed values
+  (5 to win, +1, +3) give a good pace and were kept.
+- **First-shooter edge:** the player who shoots first wins about 51–55% of matches,
+  because they always face a slightly fuller table each round. The **alternate break**
+  evens this out over a session. **Equal turns** makes sure both players get the same
+  number of shots when someone wins on points; in the simulation it made no measurable
+  difference to who wins, but it is the fairer rule and creates a "last chance" moment.

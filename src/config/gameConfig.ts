@@ -3,10 +3,12 @@
  * speeds are cm/s. Rules (scoring, shots, winning score) live in
  * core/MatchRules.ts; this file covers the physical table, marbles and feel.
  */
+import type { RespotArea } from '../core/respot';
 import type { ShotTuning } from '../core/shot';
 import type { PlayerProfile } from '../core/types';
 import type { Vec2 } from '../core/vec2';
 import type { AimTuning } from '../input/AimModel';
+import type { HoleSpec } from '../simulation/holes';
 import type { PhysicsTuning, WorldBounds } from '../simulation/PhysicsWorld';
 
 export interface TableConfig {
@@ -47,6 +49,37 @@ export const PHYSICS: PhysicsTuning = {
   friction: 0.02,
 };
 
+/**
+ * How the gaddha behaves. Slow marbles over the hole drop in, fast ones skip
+ * across, and the sloped rim tips in any marble that stops right at the edge.
+ */
+export const GADDHA_PHYSICS = {
+  captureSpeed: 70,
+  rimWidth: 0.7,
+  slopeAcceleration: 260,
+} as const;
+
+/** The gaddha as a physics hole, built from the table and the tuning above. */
+export const gaddhaHole = (table: TableConfig = TABLE): HoleSpec => ({
+  id: 'gaddha',
+  center: table.gaddhaCenter,
+  radius: table.gaddhaRadius,
+  ...GADDHA_PHYSICS,
+});
+
+/**
+ * Where marbles may be put back (after a foul, or when re-racking): well inside
+ * the chalk circle and clear of the gaddha's rim, so they cannot roll in by themselves.
+ */
+export const respotArea = (table: TableConfig = TABLE): RespotArea => ({
+  inside: { center: table.gaddhaCenter, radius: table.circleRadius - 2 },
+  keepOut: {
+    center: table.gaddhaCenter,
+    radius: table.gaddhaRadius + GADDHA_PHYSICS.rimWidth + TARGET_MARBLE.radius,
+  },
+  gap: 0.3,
+});
+
 export const SHOT: ShotTuning = {
   maxSpeed: 170,
   powerCurve: 1.25,
@@ -58,9 +91,19 @@ export const AIM: AimTuning = {
   minPower: 0.04,
 };
 
+/** Moving the striker around the shooting ring before a shot. */
+export const PLACEMENT = {
+  /** A press within this distance (cm) of the ring slides the striker there. */
+  bandWidth: 8,
+  /** Arrow keys move the striker this far around the ring per press (radians). */
+  keyStep: Math.PI / 90,
+  /** Where each player's striker starts: π/2 is the near side, closest to the players. */
+  startAngle: Math.PI / 2,
+} as const;
+
 export const PLAYERS: readonly PlayerProfile[] = [
-  { id: 'ahmed', name: 'Ahmed', color: 0x2f6fd6 },
-  { id: 'ayesha', name: 'Ayesha', color: 0xd6336c },
+  { id: 'shan', name: 'Shan', color: 0x2f6fd6 },
+  { id: 'asfand', name: 'Asfand', color: 0xd6336c },
 ];
 
 /** Portion of the courtyard visible on screen, and the design resolution it maps to. */

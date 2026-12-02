@@ -1,6 +1,9 @@
 import Matter from 'matter-js';
 import type { Vec2 } from '../core/vec2';
+import { holePull, isCapturedBy } from './holes';
 import type {
+  CaptureEvent,
+  CaptureListener,
   CollisionListener,
   MarbleBodySpec,
   MarbleSnapshot,
@@ -30,6 +33,7 @@ export class MatterPhysicsWorld implements PhysicsWorld {
   private readonly marbleIds = new Map<number, string>();
   private readonly walls: Matter.Body[] = [];
   private readonly listeners = new Set<CollisionListener>();
+  private readonly captureListeners = new Set<CaptureListener>();
   private accumulatorMs = 0;
 
   constructor(private readonly options: PhysicsWorldOptions) {
@@ -101,7 +105,10 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     let steps = 0;
     while (this.accumulatorMs >= stepMs) {
       this.applyRollingResistance(stepMs / 1000);
+      this.applyHoleSlopes(stepMs / 1000);
       Matter.Engine.update(this.engine, stepMs);
+      // Checked every fixed step, so a marble crossing the hole cannot slip past between frames.
+      this.captureMarbles();
       this.accumulatorMs -= stepMs;
       steps++;
     }
@@ -130,6 +137,11 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     return () => this.listeners.delete(listener);
   }
 
+  onCapture(listener: CaptureListener): () => void {
+    this.captureListeners.add(listener);
+    return () => this.captureListeners.delete(listener);
+  }
+
   clear(): void {
     for (const id of [...this.bodies.keys()]) this.removeMarble(id);
     this.accumulatorMs = 0;
@@ -138,6 +150,7 @@ export class MatterPhysicsWorld implements PhysicsWorld {
   destroy(): void {
     Matter.Events.off(this.engine, 'collisionStart', this.handleCollisionStart);
     this.listeners.clear();
+    this.captureListeners.clear();
     Matter.Composite.clear(this.engine.world, false);
     Matter.Engine.clear(this.engine);
     this.bodies.clear();
@@ -165,7 +178,44 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     }
   }
 
-  private readonly handleCollisionStart = (event: Matter.IEventCollision<Matter.Engine>) => {
+  /** The floor slopes down into each hole, pulling nearby marbles towards it. */
+  private applyHoleSlopes(dtSec: number): void {
+    const holes = this.options.holes;
+    if (!holes?.length) return;
+    for (const body of this.bodies.values()) {
+      const position = { x: body.position.x / UNITS_PER_CM, z: body.position.y / UNITS_PER_CM };
+      let ax = 0;
+      let az = 0;
+      for (const hole of holes) {
+        const pull = holePull(hole, position);
+        ax += pull.x;
+        az += pull.z;
+      }
+      if (ax === 0 && az === 0) continue;
+      const v = Matter.Body.getVelocity(body);
+      Matter.Body.setVelocity(body, {
+        x: v.x + cmPerSecToMatter(ax * dtSec),
+        y: v.y + cmPerSecToMatter(az * dtSec),
+      });
+    }
+  }
+
+  private captureMarbles(): void {
+    const holes = this.options.holes;
+    if (!holes?.length) return;
+    const captured: CaptureEvent[] = [];
+    for (const [id, body] of this.bodies) {
+      const { position, speed } = this.snapshot(id, body);
+      const hole = holes.find((h) => isCapturedBy(h, position, speed));
+      if (hole) captured.push({ marbleId: id, holeId: hole.id, position, speed });
+    }
+    for (const event of captured) {
+      this.removeMarble(event.marbleId);
+      for (const listener of this.captureListeners) listener(event);
+    }
+  }
+
+  private readonly handleCollisionStart =(event: Matter.IEventCollision<Matter.Engine>) => {
     if (this.listeners.size === 0) return;
     for (const pair of event.pairs) {
       const idA = this.marbleIds.get(pair.bodyA.id);

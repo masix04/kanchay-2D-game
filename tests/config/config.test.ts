@@ -13,8 +13,11 @@ describe('match rules', () => {
       knockoutPoints: 1,
       gaddhaPoints: 3,
       winningScore: 5,
+      equalTurns: true,
       extraShotOnScore: false,
       tieBreak: 'sudden-death',
+      strikerInGaddhaIsFoul: true,
+      foulReturnsMarbles: true,
     });
     expect(validateRules(DEFAULT_RULES)).toEqual([]);
   });
@@ -24,6 +27,7 @@ describe('match rules', () => {
     expect(validateRules({ ...DEFAULT_RULES, sharedShots: 11 })).not.toEqual([]);
     expect(validateRules({ ...DEFAULT_RULES, winningScore: 2.5 })).not.toEqual([]);
     expect(validateRules({ ...DEFAULT_RULES, gaddhaPoints: -1 })).not.toEqual([]);
+    expect(validateRules({ ...DEFAULT_RULES, gaddhaPoints: 0, knockoutPoints: 0 })).not.toEqual([]);
   });
 });
 

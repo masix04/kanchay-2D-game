@@ -40,7 +40,12 @@ describe('engine independence', () => {
     expect(matterUsers.map((f) => relative(SRC, f))).toEqual([join('simulation', 'MatterPhysicsWorld.ts')]);
   });
 
-  it('AimModel (gesture logic) is engine-free', () => {
-    expect(violations([join(SRC, 'input', 'AimModel.ts')], /^phaser|^matter-js|presentation\//)).toEqual([]);
+  it('gesture logic (AimModel, StrikerControl) is engine-free', () => {
+    const files = ['AimModel.ts', 'StrikerControl.ts'].map((f) => join(SRC, 'input', f));
+    expect(violations(files, /^phaser|^matter-js|presentation\//)).toEqual([]);
+  });
+
+  it('core/ never reaches into simulation/ or input/', () => {
+    expect(violations(filesIn(join(SRC, 'core')), /simulation\/|input\//)).toEqual([]);
   });
 });
