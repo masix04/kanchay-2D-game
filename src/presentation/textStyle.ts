@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 
-/** Base style for in-canvas text (temporary HUD; Milestone 5 moves the UI to an HTML overlay). */
+/** Base style for the little text drawn in the game world (score popups); the HUD itself is HTML. */
 export const TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
   fontFamily: 'system-ui, "Segoe UI", Roboto, sans-serif',
   fontSize: '20px',

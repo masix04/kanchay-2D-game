@@ -29,6 +29,9 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
+  /* Static: painted once on its own layer, never repainted with the HUD. */
+  will-change: transform;
+  contain: strict;
   background:
     radial-gradient(circle at 0 0, rgba(255, 214, 150, 0.1), rgba(255, 214, 150, 0) 70%),
     radial-gradient(ellipse at center, rgba(40, 20, 6, 0) 55%, rgba(40, 20, 6, 0.42) 100%);
@@ -88,6 +91,8 @@
 
 .card {
   position: absolute;
+  contain: layout paint; /* a score change repaints only its card */
+  will-change: transform;
   top: calc(14px + var(--safe-top));
   width: var(--card-w);
   height: 64px;
@@ -179,6 +184,12 @@
 
 .card.is-waiting {
   opacity: 0.68;
+}
+
+/* The score sits on its own small layer, so a score change never repaints the whole HUD. */
+.card .score {
+  display: inline-block;
+  will-change: transform;
 }
 
 .score.bump {
@@ -281,6 +292,7 @@ kbd.key {
 
 .hint {
   position: absolute;
+  will-change: opacity; /* fades on its own layer */
   left: 50%;
   bottom: calc(10px + var(--safe-bottom));
   transform: translateX(-50%);
@@ -415,6 +427,8 @@ kbd.key {
   text-align: center;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
   opacity: 0;
+  /* Its own layer: showing a banner repaints only the banner, not the whole HUD. */
+  will-change: transform, opacity;
   transition:
     opacity 0.3s ease-in,
     transform 0.3s ease-in;
@@ -670,6 +684,11 @@ legend {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
 }
 
 /* Sound settings at the foot of the pause menu. */

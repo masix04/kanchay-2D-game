@@ -39,6 +39,12 @@ export class GameUi implements GameUiPort {
   private readonly statusMain: HTMLElement;
   private readonly statusDetail: HTMLElement;
   private readonly hint: HTMLElement;
+  /** Shows "Loading…" until the game is ready, so the start screen can appear at once. */
+  private readonly playButton = el(
+    'button',
+    { type: 'submit', class: 'btn primary', 'data-autofocus': true, disabled: true, 'aria-busy': 'true' },
+    'Loading…',
+  );
   private readonly menuButton: HTMLButtonElement;
   private readonly cameraButton: HTMLButtonElement;
   private readonly banner: HTMLElement;
@@ -97,6 +103,8 @@ export class GameUi implements GameUiPort {
       gameover: el('div'),
     };
     this.root.append(this.hud, this.banner, this.live, ...Object.values(this.screens));
+    // The start screen is plain HTML: show it straight away while the game loads behind it.
+    this.show('start');
     document.addEventListener('keydown', (e) => this.onKeyDown(e));
     // Browsers only start audio from a gesture: unlock it on the first tap, click or key.
     const unlock = () => this.sound.unlock();
@@ -117,7 +125,21 @@ export class GameUi implements GameUiPort {
     controls.setCameraMode(this.settings.cameraMode);
     controls.setCoach(!this.settings.coachSeen);
     controls.startMatch(this.settings);
-    this.show('start');
+    if (this.current) controls.setPaused(true); // a screen is already open over the game
+    this.playButton.disabled = false;
+    this.playButton.removeAttribute('aria-busy');
+    this.playButton.textContent = 'Play';
+    if (this.current === 'start') this.playButton.focus({ preventScroll: true });
+  }
+
+  /** The game engine could not be downloaded (e.g. the connection dropped): offer a reload. */
+  showLoadError(): void {
+    this.playButton.disabled = false;
+    this.playButton.removeAttribute('aria-busy');
+    this.playButton.type = 'button';
+    this.playButton.textContent = 'Reload';
+    this.playButton.addEventListener('click', () => window.location.reload(), { once: true });
+    this.announce('The game could not load. Check your connection and reload.');
   }
 
   setPlayers(players: readonly PlayerProfile[]): void {
@@ -370,13 +392,14 @@ export class GameUi implements GameUiPort {
       el(
         'div',
         { class: 'actions' },
-        el('button', { type: 'submit', class: 'btn primary', 'data-autofocus': true }, 'Play'),
+        this.playButton,
         howto,
       ),
       el('p', { class: 'fineprint' }, 'Two players, one device. Pass it over after each shot.'),
     );
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!this.controls) return; // still loading
       const names = normalizeNames(nameInputs.map((input) => input.value));
       nameInputs.forEach((input, i) => (input.value = names[i]));
       const checked = form.querySelector<HTMLInputElement>('input[name="layout"]:checked');

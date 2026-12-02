@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:browser": "vite build && node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "matter-js": "0.20.0",
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@types/matter-js": "0.20.2",
     "@types/node": "^26.6.11",
+    "puppeteer-core": "^24.10.0",
     "typescript": "5.9.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

@@ -6,7 +6,7 @@ Desi Kanchay ("Bantay / Marbles game") is a traditional Pakistani courtyard marb
 - The work runs in 7 milestones: 1 Foundation, 2 Gameplay prototype, 3 Rules, 4 Environment and visuals, 5 UX, 6 Audio, 7 Testing and optimization.
 - After each milestone, report what was built, the changed files, how to run and test it, and known limitations. Then **wait for approval** before starting the next one.
 - Ask about any unclear match rules before settling them. Don't overwrite files without reading them first. Commit only when asked.
-- **Status (2026-12-02):** Milestones 1–5 are committed. Milestone 6 (audio, `src/audio/`) is built and waiting for approval. Next is Milestone 7 (testing and optimization).
+- **Status (2026-12-02):** all 7 milestones are done. Commit messages carry no Claude co-author or signature lines (the owner asked for this).
 
 ## Architecture rules
 - `src/core/` and `src/config/` must stay free of Phaser and Matter.js imports. So must `src/input/AimModel.ts`, `src/input/StrikerControl.ts`, `src/presentation/art/` and `src/ui/`. A test in `tests/architecture/` enforces this, because a 3D port will reuse that code.
@@ -26,5 +26,6 @@ Desi Kanchay ("Bantay / Marbles game") is a traditional Pakistani courtyard marb
 ## Commands
 - `npm run dev`: start the dev server. `npm run dev:lan`: also reachable from a phone on the same Wi-Fi.
 - `npm test`: run the tests (in PowerShell on Windows; Git Bash fails to run Vitest here).
+- `npm run test:browser`: build, then drive real Chrome on phone and desktop sizes (`scripts/smoke-test.mjs`; set `CHROME_PATH` if Chrome is not found).
 - `npm run build`: typecheck and build.
 - Visual checks: drive installed Chrome with puppeteer-core, using `--use-angle=d3d11` and `page.emulate` for phone sizes (390×844, 844×390).

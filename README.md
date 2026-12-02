@@ -12,6 +12,7 @@ npm install         # first time only
 npm run dev         # http://localhost:5173
 npm run dev:lan     # also reachable from a phone on the same Wi-Fi
 npm test            # automated tests (headless, no browser needed)
+npm run test:browser  # build, then play it in real Chrome on phone and desktop screens
 npm run build       # production build → dist/
 npm run preview     # serve the production build
 ```
@@ -40,6 +41,34 @@ into the gaddha, it is a foul: no points, and the marbles go back. See [docs/RUL
 | Menu (resume, restart, players & layout, rules, full screen) | ☰ button or `Esc` | ☰ button |
 | Restart / play again | `R` | Menu → Restart match, or Play again |
 | Full screen | `F` | Menu → Full screen (where the browser allows it) |
+
+## Testing and performance (Milestone 7)
+
+- **Unit and integration tests** (`npm test`, 151 tests, a few seconds): rules, judging, physics, input,
+  framing, settings, audio mixing and architecture checks, plus a **soak test**. The soak test plays 36 complete
+  random matches with the real physics (wild shots, fouls, re-racks) and checks that every match ends validly,
+  nothing leaves the courtyard, and the board always matches the score. A **determinism test** replays the same
+  shots and requires an identical result to the last decimal, which a future leaderboard server needs to verify scores.
+- **Browser smoke test** (`npm run test:browser`): builds the game, serves it, and drives real Chrome on a portrait
+  phone, a landscape phone and a desktop. On each it starts a match, plays a shot, opens the menus, and fails on any
+  error or failed request. It finds Chrome automatically, or uses `CHROME_PATH`.
+- **Fast start:** the start screen is plain HTML and appears at once (about 0.3 s; 0.8 s on a slow phone on 3G), while
+  the game engine loads behind it. **Play** shows "Loading…" until the game is ready, and offers **Reload** if the
+  download fails.
+- **Caching:** the build splits Phaser (318 kB gzipped) and Matter.js (26 kB) from the game code (about 31 kB). An
+  update to the game re-downloads only the small part.
+- **Measured** in Chrome (emulated phone, CPU slowed 4×):
+  - a steady 60 fps while aiming, and about 53–56 fps during a hard break (a few slow frames, mostly when the
+    first score of a match appears; see Known limitations)
+  - memory flat over 25 restarts
+  - recovers cleanly if the phone drops the graphics context
+
+**Known limitations**
+
+- The first score of a match stalls one frame by about 0.1 s in headless test Chrome. The time is spent inside
+  the browser's own painting (the score card's pop animation), not in game code. It may be much smaller on a
+  real phone's GPU; that is still to be measured on real devices.
+- Frame rates are measured in emulation only; check on a real mid-range Android phone and an iPhone.
 
 ## Sound (Milestone 6)
 
