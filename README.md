@@ -35,10 +35,22 @@ into the gaddha, it is a foul: no points, and the marbles go back. See [docs/RUL
 | Move the striker (first shot, or after a foul) | Press along the dashed ring and drag, or `←` / `→` | Press along the ring and drag |
 | Camera view (Auto / Whole yard / Close-up) | Camera button or `C` | Camera button |
 | Controls guide (pictures of every control) | ? button or `H` | ? button |
+| Sound on/off, volume, vibration | `M`, or Menu → Sound | Menu → Sound |
 | Cancel aim | `Esc`, or release with almost no pull | Release with almost no pull |
 | Menu (resume, restart, players & layout, rules, full screen) | ☰ button or `Esc` | ☰ button |
 | Restart / play again | `R` | Menu → Restart match, or Play again |
 | Full screen | `F` | Menu → Full screen (where the browser allows it) |
+
+## Sound (Milestone 6)
+
+Every sound is synthesised in code with the Web Audio API: no audio files to download or license.
+
+- **Play:** glass clacks that are louder and brighter for harder hits, a thud on the soil ridge, the thumb flick on a shot, rolling on packed earth that follows how fast the marbles move, a hollow tok as a marble drops into the gaddha bowl, and a whisper of chalk.
+- **Results:** a plucked +1, a bright arpeggio for +3, a buzz for a foul, a scatter of clacks for a re-rack, a fanfare for a win, a soft tick for each new turn and each menu button.
+- **Courtyard ambience:** a faint breeze and the odd bird in the neem tree.
+- **Vibration** on hard hits, gaddha drops, fouls and wins, on phones that support it (Android; iPhone Safari does not allow it).
+- **Settings** in the pause menu (sound on/off, volume, vibration), remembered on the device. Audio starts on the first tap, as browsers require; it pauses in background tabs and goes quiet while a menu is open.
+- Like the art, `src/audio/` uses no game engine, so Kanchay 3D can reuse it.
 
 ## Screens and devices (Milestone 5)
 

@@ -1,18 +1,22 @@
 import Phaser from 'phaser';
 import './style.css';
 import './ui/ui.css';
+import { SoundEngine } from './audio/SoundEngine';
 import { BRAND } from './config/brand';
 import { OUTER_GROUND } from './presentation/art/courtyardPainter';
 import { renderScale, screenSize } from './presentation/display';
 import { BootScene } from './presentation/scenes/BootScene';
 import { GameScene } from './presentation/scenes/GameScene';
 import { GameUi } from './ui/GameUi';
+import { DEFAULT_SETTINGS } from './ui/settings';
 
 document.title = `${BRAND.title} — ${BRAND.subtitle}`;
 
 const uiRoot = document.getElementById('ui');
 if (!uiRoot) throw new Error('Missing #ui element');
-const ui = new GameUi(uiRoot);
+// All sound is synthesised in code; the UI applies the saved settings and unlocks audio on the first tap.
+const sound = new SoundEngine(DEFAULT_SETTINGS);
+const ui = new GameUi(uiRoot, sound);
 
 /**
  * The canvas always fills the window and is drawn at device resolution (up to
@@ -39,7 +43,7 @@ const game = new Phaser.Game({
     antialias: true,
   },
   // Physics is handled by our own engine-agnostic simulation layer, not Phaser's plugins.
-  scene: [BootScene, new GameScene(ui)],
+  scene: [BootScene, new GameScene(ui, sound)],
 });
 
 let resizeQueued = false;

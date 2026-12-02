@@ -55,6 +55,8 @@ export interface GameUiPort {
   hideGameOver(): void;
   /** Opens the pause menu (e.g. on Escape). */
   openMenu(): void;
+  /** Turns sound on or off (e.g. on the M key); the UI remembers the choice. */
+  toggleSound(): void;
   /** Opens the controls guide (e.g. on the H key). */
   openHelp(): void;
   /** Switches to the next camera view (e.g. on the C key); the UI remembers the choice. */

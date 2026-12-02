@@ -5,6 +5,8 @@ import { DEFAULT_RULES } from '../core/MatchRules';
 import type { PlayerId, PlayerProfile } from '../core/types';
 import { CAMERA_MODES, type CameraMode, type Insets } from '../presentation/framing';
 import type { GameControls, GameOverText, GameUiPort, HintItem, StatusText } from '../presentation/GameUiPort';
+import type { SoundSettings } from '../audio/SoundEngine';
+import type { SoundCue } from '../audio/SoundPort';
 import { el, hex } from './dom';
 import { cameraIcon, gaddhaIcon, helpIcon, HINT_ICONS, menuIcon, pullIcon, slideIcon, spotIcon } from './icons';
 import { layoutPreview } from './layoutPreview';
@@ -42,6 +44,9 @@ export class GameUi implements GameUiPort {
   private readonly banner: HTMLElement;
   private readonly live: HTMLElement;
   private bannerTimer = 0;
+  private soundButton: HTMLButtonElement | null = null;
+  private vibrationButton: HTMLButtonElement | null = null;
+  private volumeSlider: HTMLInputElement | null = null;
 
   private readonly screens: Record<ScreenId, HTMLElement>;
   private current: ScreenId | null = null;
@@ -52,7 +57,10 @@ export class GameUi implements GameUiPort {
   /** Where the controls guide returns to (null: straight back to the game). */
   private controlsReturn: ScreenId | null = null;
 
-  constructor(private readonly root: HTMLElement) {
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly sound: SoundControls = NO_SOUND,
+  ) {
     this.freeArea = el('div', { class: 'hud-free', 'aria-hidden': 'true' });
     this.cardSlots = [el('section', { class: 'card slot-1' }), el('section', { class: 'card slot-2' })];
     this.statusMain = el('span', { class: 'status-main' });
@@ -90,6 +98,16 @@ export class GameUi implements GameUiPort {
     };
     this.root.append(this.hud, this.banner, this.live, ...Object.values(this.screens));
     document.addEventListener('keydown', (e) => this.onKeyDown(e));
+    // Browsers only start audio from a gesture: unlock it on the first tap, click or key.
+    const unlock = () => this.sound.unlock();
+    for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown']) {
+      document.addEventListener(type, unlock, { capture: true, passive: true });
+    }
+    // A soft tick for every menu button.
+    this.root.addEventListener('click', (e) => {
+      if ((e.target as Element | null)?.closest('button')) this.sound.play('ui');
+    });
+    this.sound.apply(this.settings);
   }
 
   // --- GameUiPort: called by the scene ---------------------------------------
@@ -197,6 +215,18 @@ export class GameUi implements GameUiPort {
     if (this.current === null && this.controls) this.show('pause');
   }
 
+  toggleSound(): void {
+    this.updateSound({ soundOn: !this.settings.soundOn });
+    this.showBanner(this.settings.soundOn ? 'Sound on' : 'Sound off', 0xf3d9a4, 450);
+  }
+
+  private updateSound(change: Partial<Pick<Settings, 'soundOn' | 'volume' | 'vibration'>>): void {
+    this.settings = { ...this.settings, ...change };
+    saveSettings(browserStorage(), this.settings);
+    this.sound.apply(this.settings);
+    this.refreshSoundControls();
+  }
+
   cycleCameraView(): void {
     const next = CAMERA_MODES[(CAMERA_MODES.indexOf(this.settings.cameraMode) + 1) % CAMERA_MODES.length];
     this.settings = { ...this.settings, cameraMode: next };
@@ -204,6 +234,15 @@ export class GameUi implements GameUiPort {
     this.controls?.setCameraMode(next);
     this.updateCameraButton();
     this.showBanner(`View: ${CAMERA_LABELS[next]}`, 0xf3d9a4, 450);
+  }
+
+  private refreshSoundControls(): void {
+    setToggle(this.soundButton, 'Sound', this.settings.soundOn);
+    setToggle(this.vibrationButton, 'Vibration', this.settings.vibration);
+    if (this.volumeSlider) {
+      this.volumeSlider.value = String(Math.round(this.settings.volume * 100));
+      this.volumeSlider.disabled = !this.settings.soundOn;
+    }
   }
 
   private updateCameraButton(): void {
@@ -234,6 +273,8 @@ export class GameUi implements GameUiPort {
     this.root.classList.add('screen-open');
     this.hud.classList.toggle('is-hidden', id === 'start');
     this.controls?.setPaused(id !== 'gameover');
+    this.sound.setPaused(id !== 'gameover');
+    if (id === 'pause') this.refreshSoundControls();
     // Move focus into the screen for keyboard and screen-reader users.
     window.requestAnimationFrame(() => screen.querySelector<HTMLElement>('[data-autofocus]')?.focus());
   }
@@ -245,6 +286,7 @@ export class GameUi implements GameUiPort {
     this.root.classList.remove('screen-open');
     this.hud.classList.remove('is-hidden');
     this.controls?.setPaused(false);
+    this.sound.setPaused(false);
     this.controls?.refreshFraming();
   }
 
@@ -355,6 +397,28 @@ export class GameUi implements GameUiPort {
       return b;
     };
     const fullscreen = button('Full screen', () => void toggleFullscreen());
+    this.soundButton = button('', () => this.updateSound({ soundOn: !this.settings.soundOn }), {
+      class: 'btn toggle',
+      'aria-pressed': 'true',
+    });
+    this.vibrationButton = button('', () => this.updateSound({ vibration: !this.settings.vibration }), {
+      class: 'btn toggle',
+      'aria-pressed': 'true',
+    });
+    if (!canVibrate()) this.vibrationButton.hidden = true;
+    this.volumeSlider = el('input', {
+      type: 'range',
+      min: 0,
+      max: 100,
+      step: 5,
+      value: Math.round(this.settings.volume * 100),
+      'aria-label': 'Volume',
+    });
+    this.volumeSlider.addEventListener('input', () =>
+      this.updateSound({ volume: Number(this.volumeSlider?.value ?? 80) / 100 }),
+    );
+    const volumeRow = el('label', { class: 'volume-row' }, el('span', {}, 'Volume'), this.volumeSlider);
+    this.refreshSoundControls();
     if (!document.fullscreenEnabled) fullscreen.hidden = true;
     document.addEventListener('fullscreenchange', () => {
       fullscreen.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
@@ -388,6 +452,7 @@ export class GameUi implements GameUiPort {
             this.show('howto');
           }),
           fullscreen,
+          el('div', { class: 'sound-controls' }, this.soundButton, volumeRow, this.vibrationButton),
         ),
       ),
     );
@@ -502,7 +567,9 @@ export class GameUi implements GameUiPort {
           el('kbd', { class: 'key' }, 'F'),
           ' full screen · ',
           el('kbd', { class: 'key' }, 'H'),
-          ' this guide',
+          ' this guide · ',
+          el('kbd', { class: 'key' }, 'M'),
+          ' sound on/off',
         ),
         el('div', { class: 'actions' }, done, rules),
       ),
@@ -562,3 +629,25 @@ function iconButton(className: string, label: string, picture: SVGSVGElement, ke
   button.addEventListener('click', onClick);
   return button;
 }
+
+/** Shows the current sound settings on the pause menu's controls. */
+function setToggle(button: HTMLButtonElement | null, label: string, on: boolean): void {
+  if (!button) return;
+  button.textContent = `${label}: ${on ? 'On' : 'Off'}`;
+  button.setAttribute('aria-pressed', String(on));
+}
+
+/** True where the browser can vibrate (Android; not iPhone Safari). */
+function canVibrate(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+}
+
+/** What the UI needs from the sound engine. */
+export interface SoundControls {
+  unlock(): void;
+  apply(settings: SoundSettings): void;
+  setPaused(paused: boolean): void;
+  play(cue: SoundCue): void;
+}
+
+const NO_SOUND: SoundControls = { unlock: () => {}, apply: () => {}, setPaused: () => {}, play: () => {} };

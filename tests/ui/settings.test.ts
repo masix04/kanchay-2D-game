@@ -4,6 +4,7 @@ import {
   loadSettings,
   MAX_NAME_LENGTH,
   normalizeNames,
+  normalizeSettings,
   sanitizeName,
   saveSettings,
 } from '../../src/ui/settings';
@@ -40,11 +41,21 @@ describe('player names', () => {
   });
 });
 
+describe('sound settings', () => {
+  it('keeps volume between 0 and 1 and defaults sound and vibration to on', () => {
+    expect(normalizeSettings({ volume: 7 }).volume).toBe(1);
+    expect(normalizeSettings({ volume: -1 }).volume).toBe(0);
+    expect(normalizeSettings({ volume: 'loud' }).volume).toBe(DEFAULT_SETTINGS.volume);
+    expect(normalizeSettings({}).soundOn).toBe(true);
+    expect(normalizeSettings({ soundOn: false, vibration: false })).toMatchObject({ soundOn: false, vibration: false });
+  });
+});
+
 describe('settings storage', () => {
   it('round-trips saved settings', () => {
     const storage = memoryStorage();
-    saveSettings(storage, { names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true });
-    expect(loadSettings(storage)).toEqual({ names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true });
+    saveSettings(storage, { names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true, soundOn: false, volume: 0.35, vibration: false });
+    expect(loadSettings(storage)).toEqual({ names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true, soundOn: false, volume: 0.35, vibration: false });
   });
 
   it('gives the defaults for missing, broken or invalid data', () => {

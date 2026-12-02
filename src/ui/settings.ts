@@ -11,9 +11,19 @@ export interface Settings {
   readonly cameraMode: CameraMode;
   /** True once this device has seen the first-shot demo and taken a shot. */
   readonly coachSeen: boolean;
+  readonly soundOn: boolean;
+  /** Master volume, 0..1. */
+  readonly volume: number;
+  /** Vibrate on hits and scores, on phones that can. */
+  readonly vibration: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { names: ['Shan', 'Asfand'], layoutId: 'classic', cameraMode: 'auto', coachSeen: false };
+export const DEFAULT_SETTINGS: Settings = { names: ['Shan', 'Asfand'], layoutId: 'classic', cameraMode: 'auto',
+  coachSeen: false,
+  soundOn: true,
+  volume: 0.8,
+  vibration: true,
+};
 
 export const MAX_NAME_LENGTH = 14;
 const STORAGE_KEY = 'desi-kanchay:settings:v1';
@@ -39,7 +49,12 @@ export function normalizeNames(raw: readonly unknown[]): readonly [string, strin
 }
 
 export function normalizeSettings(raw: unknown): Settings {
-  const value = (raw ?? {}) as { names?: unknown; layoutId?: unknown; cameraMode?: unknown; coachSeen?: unknown };
+  const value = (raw ?? {}) as { names?: unknown; layoutId?: unknown; cameraMode?: unknown;
+    coachSeen?: unknown;
+    soundOn?: unknown;
+    volume?: unknown;
+    vibration?: unknown;
+  };
   const names = Array.isArray(value.names) ? normalizeNames(value.names) : DEFAULT_SETTINGS.names;
   const layoutId = LAYOUT_ORDER.includes(value.layoutId as LayoutId)
     ? (value.layoutId as LayoutId)
@@ -47,7 +62,19 @@ export function normalizeSettings(raw: unknown): Settings {
   const cameraMode = CAMERA_MODES.includes(value.cameraMode as CameraMode)
     ? (value.cameraMode as CameraMode)
     : DEFAULT_SETTINGS.cameraMode;
-  return { names, layoutId, cameraMode, coachSeen: value.coachSeen === true };
+  const volume =
+    typeof value.volume === 'number' && Number.isFinite(value.volume)
+      ? Math.min(1, Math.max(0, value.volume))
+      : DEFAULT_SETTINGS.volume;
+  return {
+    names,
+    layoutId,
+    cameraMode,
+    coachSeen: value.coachSeen === true,
+    soundOn: value.soundOn !== false,
+    volume,
+    vibration: value.vibration !== false,
+  };
 }
 
 type ReadStorage = Pick<Storage, 'getItem'>;

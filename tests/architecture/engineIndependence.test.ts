@@ -57,6 +57,12 @@ describe('engine independence', () => {
     expect(violations(files, /^phaser|^matter-js|scenes\/|simulation\//)).toEqual([]);
   });
 
+  it('audio uses plain Web Audio only (no Phaser, no game layers), so a 3D build can reuse it', () => {
+    const files = filesIn(join(SRC, 'audio'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(violations(files, /^phaser|^matter-js|presentation\/|simulation\/|ui\//)).toEqual([]);
+  });
+
   it('core/ never reaches into simulation/ or input/', () => {
     expect(violations(filesIn(join(SRC, 'core')), /simulation\/|input\//)).toEqual([]);
   });

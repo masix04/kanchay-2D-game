@@ -47,6 +47,8 @@ import { AimGuideView } from '../views/AimGuideView';
 import { popText } from '../views/effects';
 import { EnvironmentView } from '../views/EnvironmentView';
 import { FxView } from '../views/FxView';
+import { rollingLevel } from '../../audio/mixing';
+import { SILENT, type SoundCue, type SoundPort } from '../../audio/SoundPort';
 import { CoachView } from '../views/CoachView';
 import { BOWL_MARBLE_SCALE, MarbleView } from '../views/MarbleView';
 import { StrikerGuideView } from '../views/StrikerGuideView';
@@ -155,7 +157,10 @@ export class GameScene extends Phaser.Scene implements GameControls {
   private cameraFocus: { x: number; y: number } | null = null;
   private readonly reducedMotion = prefersReducedMotion();
 
-  constructor(private readonly ui: GameUiPort) {
+  constructor(
+    private readonly ui: GameUiPort,
+    private readonly sfx: SoundPort = SILENT,
+  ) {
     super('Game');
   }
 
@@ -209,6 +214,8 @@ export class GameScene extends Phaser.Scene implements GameControls {
       this.rollingEffects(snapshot, dtSec);
     }
     this.advancePhase(deltaMs);
+    const moving = this.phase === 'rolling' || this.phase === 'settling';
+    this.sfx.setRolling(moving ? rollingLevel(this.world.getMarbles().map((m) => m.speed)) : 0);
     this.updateCamera(deltaMs, false);
 
     this.aimView.render(this.control.aim);
@@ -436,6 +443,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     else if (this.match.isSuddenDeath) banner = `Sudden death · ${player.name}`;
     this.ui.showBanner(banner, player.color, this.match.isReplyShot ? 900 : 450);
     this.ui.setActive(player.id);
+    this.sfx.play('turn', { delay: 0.05 });
     this.ui.setStatus(this.statusText());
     this.ui.setHint(this.turnHint(player));
   }
@@ -469,6 +477,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.gaddhaDrops = [];
     this.world.launchMarble(shot.marbleId, launchVelocity(shot, SHOT));
     this.fx.launch(this.viewport.toScreen(shot.origin));
+    this.sfx.play('launch', { strength: aim.power });
     this.phase = 'rolling';
     this.ui.setHint([]);
     if (this.coachEnabled) {
@@ -567,6 +576,9 @@ export class GameScene extends Phaser.Scene implements GameControls {
       let color = event.kind === 'gaddha' ? '#ffd166' : '#fff8ec';
       if (event.voided) color = '#bdb3a6';
       popText(this, this.viewport.toScreen(at), label, color, i * 120);
+      let cue: SoundCue = event.kind === 'gaddha' ? 'bigScore' : 'score';
+      if (event.voided) cue = 'void';
+      this.sfx.play(cue, { delay: 0.05 + i * 0.12 });
     });
 
     if (changes.strikerLifted) this.views.get(STRIKER_ID)?.collect();
@@ -576,7 +588,9 @@ export class GameScene extends Phaser.Scene implements GameControls {
       this.spawnTargetView(id, position, RERACK_DELAY_MS + n++ * 90);
     }
 
+    if (changes.racked.size > 0) this.sfx.play('rerack', { delay: RERACK_DELAY_MS / 1000 });
     if (report.foul) {
+      this.sfx.play('foul');
       const text = changes.returned.size > 0 ? 'Foul! The marbles go back' : 'Foul! Striker in the gaddha';
       this.ui.showBanner(text, 0xef4444, 900);
     } else if (report.result) {
@@ -603,6 +617,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
 
     const [a, b] = this.players;
     const winner = result.winnerId ? this.profile(result.winnerId) : null;
+    this.sfx.play(winner ? 'win' : 'draw', { delay: 0.1 });
     this.ui.showGameOver({
       title: winner ? `${winner.name} wins!` : "It's a draw!",
       color: winner?.color ?? 0xf3d9a4,
@@ -646,6 +661,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.bowlSlots[slot] = event.marbleId;
     this.views.get(event.marbleId)?.dropIntoBowl(bowlSlot(TABLE.gaddhaCenter, slot, BOWL_SPACING), slot);
     this.fx.gaddhaPuff(this.viewport.toScreen(TABLE.gaddhaCenter));
+    this.sfx.play('gaddha');
   }
 
   /** Frees a marble's place in the bowl (it was returned, or it is the striker coming out). */
@@ -672,12 +688,14 @@ export class GameScene extends Phaser.Scene implements GameControls {
     if (!a) return;
     if (event.marbleB === null) {
       this.fx.ridgeBump(this.viewport.toScreen(a.position), strength);
+      this.sfx.play('bump', { strength });
       return;
     }
     const b = this.world.getMarble(event.marbleB);
     if (!b) return;
     const contact = { x: (a.position.x + b.position.x) / 2, z: (a.position.z + b.position.z) / 2 };
     this.fx.impact(this.viewport.toScreen(contact), strength);
+    this.sfx.play('clack', { strength });
   }
 
   /** Dust behind fast marbles, and chalk dust where a marble crosses the chalk line. */
@@ -687,6 +705,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.insideChalk.set(m.id, inside);
     if (wasInside !== undefined && wasInside !== inside && m.speed > 0) {
       this.fx.chalkPuff(this.viewport.toScreen(m.position));
+      this.sfx.play('chalk', { strength: m.speed / FX.fullImpactSpeed });
     }
 
     if (m.speed < FX.trailSpeed) {
@@ -739,6 +758,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     keyboard.on('keydown-F', () => this.scale.toggleFullscreen());
     keyboard.on('keydown-C', () => this.ui.cycleCameraView());
     keyboard.on('keydown-H', () => this.ui.openHelp());
+    keyboard.on('keydown-M', () => this.ui.toggleSound());
     // Left/right slide the striker around the ring (left is clockwise on screen,
     // which moves it left while it sits on the near side).
     const nudge = (steps: number) => {
