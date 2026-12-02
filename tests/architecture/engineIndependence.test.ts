@@ -45,6 +45,12 @@ describe('engine independence', () => {
     expect(violations(files, /^phaser|^matter-js|presentation\//)).toEqual([]);
   });
 
+  it('procedural art painters use plain Canvas 2D only (no Phaser), so any renderer can reuse them', () => {
+    const files = filesIn(join(SRC, 'presentation', 'art'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(violations(files, /^phaser|^matter-js/)).toEqual([]);
+  });
+
   it('core/ never reaches into simulation/ or input/', () => {
     expect(violations(filesIn(join(SRC, 'core')), /simulation\/|input\//)).toEqual([]);
   });

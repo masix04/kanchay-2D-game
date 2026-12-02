@@ -108,8 +108,9 @@ export const PLAYERS: readonly PlayerProfile[] = [
 
 /** Portion of the courtyard visible on screen, and the design resolution it maps to. */
 export const VIEW = {
-  widthCm: 160,
-  heightCm: 90,
+  // A little wider than the 156 × 88 cm courtyard, leaving room for the soil ridge around it.
+  widthCm: 172,
+  heightCm: 96.75,
   designWidth: 1280,
   designHeight: 720,
 } as const;

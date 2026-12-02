@@ -10,7 +10,6 @@ import {
   STRIKER_MARBLE,
   TABLE,
   TARGET_MARBLE,
-  VIEW,
 } from '../../config/gameConfig';
 import { LAYOUT_ORDER, LAYOUTS, type LayoutId } from '../../config/layouts';
 import type { Circle } from '../../core/geometry';
@@ -19,21 +18,22 @@ import { DEFAULT_RULES } from '../../core/MatchRules';
 import { judgeShot } from '../../core/ShotJudge';
 import { launchVelocity } from '../../core/shot';
 import type { PlayerId, PlayerProfile, ShotCommand } from '../../core/types';
-import { add, type Vec2 } from '../../core/vec2';
+import { add, distance, type Vec2 } from '../../core/vec2';
 import type { AimResult } from '../../input/AimModel';
 import { PointerInput } from '../../input/PointerInput';
 import { StrikerControl } from '../../input/StrikerControl';
 import { MatterPhysicsWorld } from '../../simulation/MatterPhysicsWorld';
-import type { CaptureEvent, PhysicsWorld } from '../../simulation/PhysicsWorld';
+import type { CaptureEvent, CollisionEvent, MarbleSnapshot, PhysicsWorld } from '../../simulation/PhysicsWorld';
 import { TableKeeper, type TableChanges } from '../../simulation/TableKeeper';
-import { TEX } from '../textures';
-import { Viewport } from '../Viewport';
+import { createViewport, TEX } from '../textures';
+import type { Viewport } from '../Viewport';
 import { AimGuideView } from '../views/AimGuideView';
 import { popText } from '../views/effects';
+import { EnvironmentView } from '../views/EnvironmentView';
+import { FxView } from '../views/FxView';
 import { HudView } from '../views/HudView';
 import { MarbleView } from '../views/MarbleView';
 import { StrikerGuideView } from '../views/StrikerGuideView';
-import { drawTable } from '../views/TableView';
 
 const STRIKER_ID = 'striker';
 /** Pause after everything stops before the shot is judged, so the result is readable. */
@@ -45,6 +45,20 @@ const GAME_OVER_TAP_DELAY_MS = 700;
 /** A re-rack waits for the score popups, then the marbles pop back in one by one. */
 const RERACK_DELAY_MS = 700;
 const RERACK_EXTRA_MS = 900;
+/** Delay between marbles popping into place when a match starts. */
+const RACK_STAGGER_MS = 70;
+
+/** Effects tuning (cm/s and cm). */
+const FX = {
+  /** Impacts softer than this make no flash. */
+  minImpactSpeed: 12,
+  /** Impact speed that counts as a full-strength hit. */
+  fullImpactSpeed: 140,
+  /** Marbles faster than this leave a dust trail... */
+  trailSpeed: 65,
+  /** ...one puff every this many centimetres. */
+  trailSpacing: 1.6,
+} as const;
 
 const CHALK_CIRCLE: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.circleRadius };
 const SHOOTING_RING: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.shootingRingRadius };
@@ -69,8 +83,12 @@ export class GameScene extends Phaser.Scene {
   private aimView!: AimGuideView;
   private strikerGuide!: StrikerGuideView;
   private hud!: HudView;
+  private fx!: FxView;
   private pointerInput!: PointerInput;
   private readonly views = new Map<string, MarbleView>();
+  /** Per-marble effect bookkeeping: distance rolled since the last trail puff, and inside/outside the chalk. */
+  private readonly trailDistance = new Map<string, number>();
+  private readonly insideChalk = new Map<string, boolean>();
 
   private match!: Match;
   private table!: TableKeeper;
@@ -90,7 +108,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.viewport = new Viewport(VIEW.designWidth, VIEW.designHeight, VIEW.widthCm, VIEW.heightCm);
+    this.viewport = createViewport();
     this.world = new MatterPhysicsWorld({ bounds: TABLE.courtyard, tuning: PHYSICS, holes: [gaddhaHole()] });
     this.control = new StrikerControl(
       AIM,
@@ -98,7 +116,8 @@ export class GameScene extends Phaser.Scene {
       PLACEMENT.startAngle,
     );
 
-    drawTable(this, this.viewport, TABLE);
+    new EnvironmentView(this);
+    this.fx = new FxView(this);
     this.strikerGuide = new StrikerGuideView(this, this.viewport, SHOOTING_RING, STRIKER_MARBLE.radius);
     this.aimView = new AimGuideView(this, this.viewport, STRIKER_MARBLE.radius);
     this.hud = new HudView(this, PLAYERS);
@@ -108,12 +127,14 @@ export class GameScene extends Phaser.Scene {
       up: () => this.onPointerUp(),
     });
     const stopCaptures = this.world.onCapture((e) => this.onCapture(e));
+    const stopCollisions = this.world.onCollision((e) => this.onCollision(e));
 
     this.bindKeys();
     this.newMatch(this.layoutId);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       stopCaptures();
+      stopCollisions();
       this.pointerInput.destroy();
       this.world.destroy();
     });
@@ -124,6 +145,7 @@ export class GameScene extends Phaser.Scene {
     const dtSec = deltaMs / 1000;
     for (const snapshot of this.world.getMarbles()) {
       this.views.get(snapshot.id)?.sync(snapshot, dtSec);
+      this.rollingEffects(snapshot, dtSec);
     }
     this.advancePhase(deltaMs);
 
@@ -147,6 +169,8 @@ export class GameScene extends Phaser.Scene {
     this.world.clear();
     for (const view of this.views.values()) view.destroy();
     this.views.clear();
+    this.trailDistance.clear();
+    this.insideChalk.clear();
     this.strikerAngles.clear();
     this.gaddhaDrops = [];
 
@@ -164,7 +188,8 @@ export class GameScene extends Phaser.Scene {
     // the small edge of always facing the fuller table first.
     const order = [PLAYERS[this.firstShooter], PLAYERS[1 - this.firstShooter]].map((p) => p.id);
     this.match = new Match(order, [...homes.keys()], DEFAULT_RULES);
-    for (const [id, position] of this.table.rack()) this.spawnTargetView(id, position);
+    let n = 0;
+    for (const [id, position] of this.table.rack()) this.spawnTargetView(id, position, 150 + n++ * RACK_STAGGER_MS);
 
     this.hud.hideGameOver();
     this.hud.setScores(this.match.scores, false);
@@ -216,6 +241,7 @@ export class GameScene extends Phaser.Scene {
     this.match.startShot();
     this.gaddhaDrops = [];
     this.world.launchMarble(shot.marbleId, launchVelocity(shot, SHOT));
+    this.fx.launch(this.viewport.toScreen(shot.origin));
     this.phase = 'rolling';
     this.hud.setHint('');
   }
@@ -359,6 +385,45 @@ export class GameScene extends Phaser.Scene {
   private onCapture(event: CaptureEvent): void {
     this.gaddhaDrops.push(event.marbleId);
     this.views.get(event.marbleId)?.sinkInto(TABLE.gaddhaCenter);
+    this.fx.gaddhaPuff(this.viewport.toScreen(TABLE.gaddhaCenter));
+  }
+
+  /** Glass clacking on glass, or a marble bumping the soil ridge. */
+  private onCollision(event: CollisionEvent): void {
+    if (event.impactSpeed < FX.minImpactSpeed) return;
+    const strength = event.impactSpeed / FX.fullImpactSpeed;
+    const a = this.world.getMarble(event.marbleA);
+    if (!a) return;
+    if (event.marbleB === null) {
+      this.fx.ridgeBump(this.viewport.toScreen(a.position), strength);
+      return;
+    }
+    const b = this.world.getMarble(event.marbleB);
+    if (!b) return;
+    const contact = { x: (a.position.x + b.position.x) / 2, z: (a.position.z + b.position.z) / 2 };
+    this.fx.impact(this.viewport.toScreen(contact), strength);
+  }
+
+  /** Dust behind fast marbles, and chalk dust where a marble crosses the chalk line. */
+  private rollingEffects(m: MarbleSnapshot, dtSec: number): void {
+    const inside = distance(m.position, CHALK_CIRCLE.center) <= CHALK_CIRCLE.radius;
+    const wasInside = this.insideChalk.get(m.id);
+    this.insideChalk.set(m.id, inside);
+    if (wasInside !== undefined && wasInside !== inside && m.speed > 0) {
+      this.fx.chalkPuff(this.viewport.toScreen(m.position));
+    }
+
+    if (m.speed < FX.trailSpeed) {
+      this.trailDistance.delete(m.id);
+      return;
+    }
+    const rolled = (this.trailDistance.get(m.id) ?? 0) + m.speed * dtSec;
+    if (rolled >= FX.trailSpacing) {
+      this.fx.trailAt(this.viewport.toScreen(m.position));
+      this.trailDistance.set(m.id, 0);
+    } else {
+      this.trailDistance.set(m.id, rolled);
+    }
   }
 
   // --- Input ----------------------------------------------------------------

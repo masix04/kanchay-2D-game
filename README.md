@@ -44,10 +44,29 @@ src/
   config/        Table size, marble specs, physics feel, layouts, players
   simulation/    PhysicsWorld interface, gaddha maths, TableKeeper, MatterPhysicsWorld (only Matter.js user)
   input/         AimModel + StrikerControl (pure gesture logic), PointerInput (Phaser adapter)
-  presentation/  Phaser scenes, views, procedural textures, Viewport (cm ↔ px)
+  presentation/  Phaser scenes, views (marbles, HUD, environment, effects), Viewport (cm ↔ px)
+    art/         Procedural painters (plain Canvas 2D): courtyard, marbles, atmosphere
 tests/           Vitest suites; physics runs headlessly in Node
 docs/RULES.md    The rules specification
 ```
+
+## Look and feel (Milestone 4)
+
+All artwork is painted in code at startup — no image files to download or license, and the
+same on every device (seeded randomness). The static courtyard is painted once into a single
+texture, so it costs one draw per frame.
+
+- **Courtyard:** packed-earth floor with broom-sweep arcs, a worn patch where players kneel,
+  dried-mud cracks, pebbles, fallen neem leaves and twigs, and a soil ridge that bounds play.
+- **Markings:** a grainy hand-drawn chalk circle, a shooting ring scratched with a stick, and a
+  dug gaddha with loose soil around it.
+- **Light:** sun from the top-left everywhere. A wall shadow across the top, a neem tree's
+  dappled shadow swaying in the top-right, and a warm vignette.
+- **Marbles:** the glass core rolls while highlights stay fixed, with soft shadows and coloured
+  caustics (sunlight focused through the glass).
+- **Effects:** glass-clack flashes, dust trails, chalk dust when a marble crosses the line, a soil
+  puff at the gaddha, and marbles popping into place at the start of a match.
+- **Reduced motion:** if the device asks for it, the tree sway and screen shake are switched off.
 
 **3D portability:** `core/`, `config/`, `input/AimModel.ts` and `input/StrikerControl.ts` contain no
 Phaser or Matter.js code. A test in `tests/architecture/` enforces this. All gameplay

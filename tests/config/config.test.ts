@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STRIKER_MARBLE, TABLE, TARGET_MARBLE } from '../../src/config/gameConfig';
+import { STRIKER_MARBLE, TABLE, TARGET_MARBLE, VIEW } from '../../src/config/gameConfig';
 import { LAYOUT_ORDER, LAYOUTS } from '../../src/config/layouts';
 import { DEFAULT_RULES, validateRules } from '../../src/core/MatchRules';
 import { launchSpeed } from '../../src/core/shot';
@@ -74,5 +74,19 @@ describe('shot power curve', () => {
     expect(launchSpeed(1, tuning)).toBe(200);
     expect(launchSpeed(0.5, tuning)).toBeLessThan(100); // softer shots get finer control
     expect(launchSpeed(2, tuning)).toBe(200); // clamped
+  });
+});
+
+describe('view framing', () => {
+  it('shows the whole courtyard with room left around it for the soil ridge', () => {
+    const { courtyard } = TABLE;
+    const marginX = (VIEW.widthCm - (courtyard.maxX - courtyard.minX)) / 2;
+    const marginZ = (VIEW.heightCm - (courtyard.maxZ - courtyard.minZ)) / 2;
+    expect(marginX).toBeGreaterThanOrEqual(3);
+    expect(marginZ).toBeGreaterThanOrEqual(3);
+  });
+
+  it('matches the design resolution aspect ratio, so centimetres map to square pixels', () => {
+    expect(VIEW.widthCm / VIEW.heightCm).toBeCloseTo(VIEW.designWidth / VIEW.designHeight, 3);
   });
 });

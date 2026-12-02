@@ -72,7 +72,7 @@ export class HudView {
       .setDepth(DEPTH)
       .setAlpha(0.8);
     scene.add
-      .text(MARGIN, height - 12, `${BRAND.subtitle} · Milestone 3 prototype`, {
+      .text(MARGIN, height - 12, `${BRAND.subtitle} · Milestone 4 prototype`, {
         ...TEXT_STYLE,
         fontSize: '13px',
         color: '#e8d5b5',
