@@ -2,7 +2,7 @@ import { mulberry32, randRange } from './random';
 
 /**
  * Moving and overlay atmosphere: the dappled shadow of a neem tree that leans
- * over the courtyard, a warm vignette, and the small sprites used by effects.
+ * over the courtyard, and the small sprites used by effects.
  */
 
 /**
@@ -60,23 +60,6 @@ export function paintCanopyShadow(ctx: CanvasRenderingContext2D, size: number, s
     ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
-}
-
-/** Warm darkening towards the screen edges, to focus the eye on the circle. */
-export function paintVignette(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const cx = width / 2;
-  const cy = height / 2;
-  const g = ctx.createRadialGradient(cx, cy, Math.min(width, height) * 0.38, cx, cy, Math.hypot(cx, cy));
-  g.addColorStop(0, 'rgba(40,20,6,0)');
-  g.addColorStop(1, 'rgba(40,20,6,0.42)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, width, height);
-  // A faint golden late-afternoon wash from the top-left.
-  const sun = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.hypot(width, height) * 0.7);
-  sun.addColorStop(0, 'rgba(255,214,150,0.10)');
-  sun.addColorStop(1, 'rgba(255,214,150,0)');
-  ctx.fillStyle = sun;
-  ctx.fillRect(0, 0, width, height);
 }
 
 /** Soft white dot for dust and puffs (tinted at runtime). */

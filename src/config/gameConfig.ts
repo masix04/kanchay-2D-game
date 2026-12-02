@@ -68,6 +68,12 @@ export const gaddhaHole = (table: TableConfig = TABLE): HoleSpec => ({
 });
 
 /**
+ * The gaddha is dug as a shallow bowl: the hole plus the sloped rim around it.
+ * Marbles that drop in stay visible at the bottom of the bowl.
+ */
+export const gaddhaBowlRadius = (table: TableConfig = TABLE): number => table.gaddhaRadius + GADDHA_PHYSICS.rimWidth;
+
+/**
  * Where marbles may be put back (after a foul, or when re-racking): well inside
  * the chalk circle and clear of the gaddha's rim, so they cannot roll in by themselves.
  */
@@ -102,8 +108,8 @@ export const PLACEMENT = {
 } as const;
 
 export const PLAYERS: readonly PlayerProfile[] = [
-  { id: 'shan', name: 'Shan', color: 0x2f6fd6 },
-  { id: 'asfand', name: 'Asfand', color: 0xd6336c },
+  { id: 'p1', name: 'Shan', color: 0x2f6fd6 },
+  { id: 'p2', name: 'Asfand', color: 0xd6336c },
 ];
 
 /** Portion of the courtyard visible on screen, and the design resolution it maps to. */

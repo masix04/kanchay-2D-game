@@ -1,28 +1,57 @@
 import Phaser from 'phaser';
 import './style.css';
+import './ui/ui.css';
 import { BRAND } from './config/brand';
-import { VIEW } from './config/gameConfig';
+import { OUTER_GROUND } from './presentation/art/courtyardPainter';
+import { renderScale, screenSize } from './presentation/display';
 import { BootScene } from './presentation/scenes/BootScene';
 import { GameScene } from './presentation/scenes/GameScene';
+import { GameUi } from './ui/GameUi';
 
 document.title = `${BRAND.title} — ${BRAND.subtitle}`;
 
-new Phaser.Game({
+const uiRoot = document.getElementById('ui');
+if (!uiRoot) throw new Error('Missing #ui element');
+const ui = new GameUi(uiRoot);
+
+/**
+ * The canvas always fills the window and is drawn at device resolution (up to
+ * 2×) for sharp graphics; Phaser's zoom maps canvas pixels back to CSS pixels.
+ * The game scene frames its camera for whatever size and shape results.
+ */
+const scale = renderScale();
+const initial = screenSize();
+
+const game = new Phaser.Game({
   title: BRAND.title,
   type: Phaser.AUTO,
   parent: 'game',
-  width: VIEW.designWidth,
-  height: VIEW.designHeight,
-  backgroundColor: '#2a1d12',
+  width: Math.round(initial.width * scale),
+  height: Math.round(initial.height * scale),
+  backgroundColor: OUTER_GROUND,
   banner: false,
   disableContextMenu: true,
   scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
+    mode: Phaser.Scale.NONE,
+    zoom: 1 / scale,
   },
   render: {
     antialias: true,
   },
   // Physics is handled by our own engine-agnostic simulation layer, not Phaser's plugins.
-  scene: [BootScene, GameScene],
+  scene: [BootScene, new GameScene(ui)],
 });
+
+let resizeQueued = false;
+const fitToWindow = () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  // Wait a frame so the HUD's CSS layout has settled for the new size before the camera is framed.
+  requestAnimationFrame(() => {
+    resizeQueued = false;
+    const { width, height } = screenSize();
+    game.scale.resize(Math.round(width * scale), Math.round(height * scale));
+  });
+};
+window.addEventListener('resize', fitToWindow);
+window.addEventListener('orientationchange', fitToWindow);

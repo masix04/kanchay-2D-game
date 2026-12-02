@@ -1,4 +1,4 @@
-import type { TableConfig } from '../../config/gameConfig';
+import { gaddhaBowlRadius, type TableConfig } from '../../config/gameConfig';
 import type { Viewport } from '../Viewport';
 import { fractalNoise2D, mulberry32, randRange, scatter, type Point, type Random } from './random';
 
@@ -19,6 +19,10 @@ export interface CourtyardPaintInput {
 }
 
 const EARTH = { base: [184, 137, 90], light: [208, 166, 116], dark: [150, 108, 68], damp: [128, 92, 58] } as const;
+
+/** Average colour of the ground outside the courtyard; also the camera background beyond the painting. */
+const OUTER_RGB = [110, 81, 53] as const;
+export const OUTER_GROUND = (OUTER_RGB[0] << 16) | (OUTER_RGB[1] << 8) | OUTER_RGB[2];
 const CHALK = '#f7f2e6';
 
 export function paintCourtyard(ctx: CanvasRenderingContext2D, input: CourtyardPaintInput): void {
@@ -103,6 +107,24 @@ function paintOuterGround(ctx: CanvasRenderingContext2D, width: number, height: 
   const img = noiseImage(width, height, 4, (n) => mix([96, 70, 46], [124, 92, 60], n), seed + 5);
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(img, 0, 0, width, height);
+  // Fade the edges into the plain outer colour, so a camera that shows more than
+  // the painting (tall or wide screens) sees no seam against the background.
+  const solid = `rgb(${OUTER_RGB.join(',')})`;
+  const clear = `rgba(${OUTER_RGB.join(',')},0)`;
+  const feather = 28;
+  const edges: Array<[number, number, number, number, number, number, number, number]> = [
+    [0, 0, 0, feather, 0, 0, width, feather],
+    [0, height, 0, height - feather, 0, height - feather, width, feather],
+    [0, 0, feather, 0, 0, 0, feather, height],
+    [width, 0, width - feather, 0, width - feather, 0, feather, height],
+  ];
+  for (const [x0, y0, x1, y1, rx, ry, rw, rh] of edges) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, solid);
+    g.addColorStop(1, clear);
+    ctx.fillStyle = g;
+    ctx.fillRect(rx, ry, rw, rh);
+  }
 }
 
 function paintEarth(ctx: CanvasRenderingContext2D, floor: ScreenRect, seed: number): void {
@@ -458,7 +480,10 @@ function paintChalkCircle(
   width: number,
   height: number,
 ): void {
-  const [layer, lc] = offscreen(width, height);
+  // Paint the chalk at the same resolution as the target canvas (it may be scaled up for sharp screens).
+  const scale = ctx.getTransform().a || 1;
+  const [layer, lc] = offscreen(width * scale, height * scale);
+  lc.scale(scale, scale);
   const c = vp.toScreen(table.gaddhaCenter);
   const r = vp.px(table.circleRadius);
   lc.lineCap = 'round';
@@ -496,27 +521,31 @@ function paintChalkCircle(
     lc.fillRect(c.x + Math.cos(a) * rr, c.y + Math.sin(a) * rr, randRange(rand, 0.8, 1.8), randRange(rand, 0.8, 1.8));
   }
   lc.globalCompositeOperation = 'source-over';
-  ctx.drawImage(layer, 0, 0);
+  ctx.drawImage(layer, 0, 0, width, height);
 }
 
-/** The gaddha: a small hole dug into the floor, loose soil round its rim. */
+/**
+ * The gaddha: a shallow bowl dug into the floor, loose soil round its rim.
+ * Marbles that drop in stay visible at the bottom, so the bowl is earth-coloured
+ * rather than a black hole, shaded so it clearly reads as a dip.
+ */
 function paintGaddha(ctx: CanvasRenderingContext2D, rand: Random, vp: Viewport, table: TableConfig): void {
   const c = vp.toScreen(table.gaddhaCenter);
-  const r = vp.px(table.gaddhaRadius);
+  const r = vp.px(gaddhaBowlRadius(table));
 
-  // Dished slope around the hole (the rim that tips marbles in).
-  const dish = ctx.createRadialGradient(c.x, c.y, r * 0.9, c.x, c.y, r * 1.9);
-  dish.addColorStop(0, 'rgba(80,52,28,0.45)');
+  // Trodden, darker soil around the bowl.
+  const dish = ctx.createRadialGradient(c.x, c.y, r * 0.95, c.x, c.y, r * 1.8);
+  dish.addColorStop(0, 'rgba(80,52,28,0.40)');
   dish.addColorStop(1, 'rgba(80,52,28,0)');
   ctx.fillStyle = dish;
   ctx.beginPath();
-  ctx.arc(c.x, c.y, r * 1.9, 0, Math.PI * 2);
+  ctx.arc(c.x, c.y, r * 1.8, 0, Math.PI * 2);
   ctx.fill();
 
   // Loose, lighter soil thrown out when it was dug.
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 80; i++) {
     const a = rand() * Math.PI * 2;
-    const d = r * randRange(rand, 1.15, 2.1);
+    const d = r * randRange(rand, 1.08, 1.85);
     const s = randRange(rand, 0.8, 2.2);
     ctx.fillStyle = rand() < 0.6 ? 'rgba(206,166,112,0.7)' : 'rgba(92,62,34,0.6)';
     ctx.beginPath();
@@ -524,29 +553,56 @@ function paintGaddha(ctx: CanvasRenderingContext2D, rand: Random, vp: Viewport, 
     ctx.fill();
   }
 
-  // The hole. The far (top-left) wall is in shadow; the near wall catches the light.
   ctx.save();
   ctx.beginPath();
   ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
   ctx.clip();
-  ctx.fillStyle = '#140b05';
-  ctx.fillRect(c.x - r, c.y - r, r * 2, r * 2);
-  const wall = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.35, r * 0.55, c.x, c.y, r * 1.05);
-  wall.addColorStop(0, 'rgba(120,82,46,0)');
-  wall.addColorStop(0.7, 'rgba(120,82,46,0.35)');
-  wall.addColorStop(1, 'rgba(160,116,70,0.85)');
-  ctx.fillStyle = wall;
-  ctx.fillRect(c.x - r, c.y - r, r * 2, r * 2);
+  const box = [c.x - r, c.y - r, r * 2, r * 2] as const;
+
+  // Damp, darker earth at the bottom, lighter up the sides.
+  const floor = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r);
+  floor.addColorStop(0, 'rgb(104,70,40)');
+  floor.addColorStop(0.65, 'rgb(128,90,54)');
+  floor.addColorStop(1, 'rgb(150,108,66)');
+  ctx.fillStyle = floor;
+  ctx.fillRect(...box);
+
+  // Sun from the top-left: the wall under the top-left lip is in shadow...
+  const shade = ctx.createRadialGradient(c.x + r * 0.45, c.y + r * 0.45, r * 0.6, c.x + r * 0.2, c.y + r * 0.2, r * 1.45);
+  shade.addColorStop(0, 'rgba(40,22,8,0)');
+  shade.addColorStop(0.55, 'rgba(40,22,8,0.35)');
+  shade.addColorStop(1, 'rgba(30,16,6,0.8)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(...box);
+
+  // ...and the opposite wall faces the sun and catches it.
+  const lit = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.35, r * 0.75, c.x - r * 0.1, c.y - r * 0.1, r * 1.3);
+  lit.addColorStop(0, 'rgba(236,200,150,0)');
+  lit.addColorStop(0.7, 'rgba(236,200,150,0.18)');
+  lit.addColorStop(1, 'rgba(244,214,168,0.55)');
+  ctx.fillStyle = lit;
+  ctx.fillRect(...box);
+
+  // Grit on the bowl's floor.
+  for (let i = 0; i < 26; i++) {
+    const a = rand() * Math.PI * 2;
+    const d = r * Math.sqrt(rand()) * 0.85;
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(70,46,24,0.55)' : 'rgba(190,150,100,0.45)';
+    ctx.beginPath();
+    ctx.arc(c.x + Math.cos(a) * d, c.y + Math.sin(a) * d, randRange(rand, 0.5, 1.2), 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 
-  // Crisp lip: dark on the shaded side, light on the lit side.
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = 'rgba(40,24,10,0.7)';
+  // Crisp lip: a dark edge where the shaded wall drops away, a lit edge opposite.
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(40,24,10,0.65)';
   ctx.beginPath();
-  ctx.arc(c.x, c.y, r, Math.PI * 0.75, Math.PI * 1.75);
+  ctx.arc(c.x, c.y, r, Math.PI * 0.8, Math.PI * 1.7);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(235,200,150,0.55)';
+  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = 'rgba(240,206,156,0.6)';
   ctx.beginPath();
-  ctx.arc(c.x, c.y, r + 0.6, -Math.PI * 0.25, Math.PI * 0.75);
+  ctx.arc(c.x, c.y, r + 0.7, -Math.PI * 0.2, Math.PI * 0.7);
   ctx.stroke();
 }

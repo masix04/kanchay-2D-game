@@ -1,9 +1,12 @@
 import Phaser from 'phaser';
+import { distance } from '../../core/vec2';
 import type { AimState } from '../../input/AimModel';
 import type { Viewport } from '../Viewport';
 
 const GUIDE_MIN_CM = 8;
 const GUIDE_MAX_CM = 45;
+/** Drags that start further than this from the striker also show the finger's path. */
+const FINGER_TRAIL_MIN_CM = 3;
 
 /** Draws the pull band, power ring and dotted direction guide while aiming. */
 export class AimGuideView {
@@ -27,7 +30,16 @@ export class AimGuideView {
     const p = vp.toScreen(aim.pointer);
     const color = aim.willShoot ? powerColor(aim.power) : 0x9ca3af;
 
-    // Pull band from the striker back to the finger.
+    // When the drag started away from the striker, show the finger's own drag faintly.
+    if (distance(aim.grab, aim.anchor) > FINGER_TRAIL_MIN_CM) {
+      const from = vp.toScreen(aim.grab);
+      const to = vp.toScreen(aim.touch);
+      g.lineStyle(2, 0xffffff, 0.18).lineBetween(from.x, from.y, to.x, to.y);
+      g.fillStyle(0xffffff, 0.18).fillCircle(from.x, from.y, 4);
+      g.fillStyle(0xffffff, 0.3).fillCircle(to.x, to.y, 7);
+    }
+
+    // Pull band from the striker back, as if the finger were pulling it.
     g.lineStyle(3, 0xffffff, 0.35).lineBetween(a.x, a.y, p.x, p.y);
     g.fillStyle(0xffffff, 0.35).fillCircle(p.x, p.y, 6);
 

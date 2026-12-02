@@ -51,6 +51,12 @@ describe('engine independence', () => {
     expect(violations(files, /^phaser|^matter-js/)).toEqual([]);
   });
 
+  it('the HTML UI never imports Phaser or Matter.js (it talks to the game only through GameUiPort)', () => {
+    const files = filesIn(join(SRC, 'ui'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(violations(files, /^phaser|^matter-js|scenes\/|simulation\//)).toEqual([]);
+  });
+
   it('core/ never reaches into simulation/ or input/', () => {
     expect(violations(filesIn(join(SRC, 'core')), /simulation\/|input\//)).toEqual([]);
   });

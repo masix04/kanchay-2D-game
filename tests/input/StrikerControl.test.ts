@@ -17,7 +17,7 @@ describe('StrikerControl', () => {
   it('a press on the striker aims; pulling back and releasing fires the opposite way', () => {
     const c = make();
     expect(c.press({ x: 0.5, z: 35.5 })).toBe('aiming');
-    c.move({ x: 0, z: 35 + 14 }); // pull straight back (away from the centre)
+    c.move({ x: 0.5, z: 35.5 + 14 }); // pull straight back 14 cm (away from the centre)
     expect(c.aim.power).toBeCloseTo(1);
     const shot = c.release()!;
     expect(shot.direction.x).toBeCloseTo(0);
@@ -36,11 +36,29 @@ describe('StrikerControl', () => {
     expect(c.angle).toBeCloseTo(-Math.PI / 2);
   });
 
-  it('ignores presses away from both the striker and the ring', () => {
+  it('a press away from the ring aims too, measured from the press', () => {
     const c = make();
-    expect(c.press({ x: 0, z: 5 })).toBe('idle'); // inside the circle among the marbles
-    expect(c.press({ x: 70, z: 0 })).toBe('idle'); // far outside
-    expect(c.angle).toBeCloseTo(Math.PI / 2);
+    expect(c.press({ x: 0, z: 5 })).toBe('aiming'); // inside the circle among the marbles
+    c.move({ x: 0, z: 12 }); // drag 7 cm towards the player
+    expect(c.aim.power).toBeCloseTo(0.5);
+    expect(c.release()!.direction.z).toBeCloseTo(-1);
+    expect(c.press({ x: 70, z: 0 })).toBe('aiming'); // far outside
+    c.cancel();
+    expect(c.angle).toBeCloseTo(Math.PI / 2); // the striker never moved
+  });
+
+  it('a striker on a fixed spot cannot be slid, only aimed', () => {
+    const c = make();
+    c.setStart({ kind: 'spot', position: { x: 60, z: 20 } });
+    expect(c.canPlace).toBe(false);
+    expect(c.strikerPosition).toEqual({ x: 60, z: 20 });
+    expect(c.press({ x: 36, z: 0 })).toBe('aiming'); // on the ring, but placing is not allowed
+    c.cancel();
+    c.nudge(5);
+    expect(c.strikerPosition).toEqual({ x: 60, z: 20 });
+    c.setStart({ kind: 'ring', angle: 0 });
+    expect(c.canPlace).toBe(true);
+    expect(c.strikerPosition.x).toBeCloseTo(35);
   });
 
   it('a weak pull is a cancel, not a shot', () => {

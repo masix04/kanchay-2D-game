@@ -1,10 +1,15 @@
 import Phaser from 'phaser';
 import type { Circle } from '../../core/geometry';
+import type { Vec2 } from '../../core/vec2';
 import type { Viewport } from '../Viewport';
 
 export interface StrikerGuideState {
   readonly visible: boolean;
-  /** Striker angle on the ring (radians). */
+  /** Where the striker is now. */
+  readonly position: Vec2;
+  /** True when the striker may be slid around the ring this turn. */
+  readonly canSlide: boolean;
+  /** Striker angle on the ring (radians), used while it can slide. */
   readonly angle: number;
   readonly color: number;
   /** True while the player is dragging the striker along the ring. */
@@ -12,8 +17,10 @@ export interface StrikerGuideState {
 }
 
 /**
- * Shows that the striker can be moved before a shot: the shooting ring lights
- * up in the player's colour and two chevrons beside the striker point along it.
+ * Shows the active player where they shoot from. When the striker can be
+ * moved, the shooting ring lights up in the player's colour and two chevrons
+ * beside the striker point along it. When it must be played from where it
+ * stopped, a pulsing ring marks it instead.
  */
 export class StrikerGuideView {
   private readonly g: Phaser.GameObjects.Graphics;
@@ -33,10 +40,20 @@ export class StrikerGuideView {
     if (!state.visible) return;
 
     const vp = this.viewport;
-    const c = vp.toScreen(this.ring.center);
-    const r = vp.px(this.ring.radius);
     const pulse = 0.5 + 0.5 * Math.sin(timeMs / 260);
 
+    if (!state.canSlide) {
+      const p = vp.toScreen(state.position);
+      const r = vp.px(this.strikerRadiusCm + 1 + 0.5 * pulse);
+      g.lineStyle(vp.px(0.3), state.color, 0.45 + 0.35 * pulse);
+      g.strokeCircle(p.x, p.y, r);
+      g.lineStyle(vp.px(0.15), 0xfff8ec, 0.35 + 0.3 * pulse);
+      g.strokeCircle(p.x, p.y, r + vp.px(0.45));
+      return;
+    }
+
+    const c = vp.toScreen(this.ring.center);
+    const r = vp.px(this.ring.radius);
     g.lineStyle(vp.px(0.35), state.color, state.sliding ? 0.75 : 0.22 + 0.12 * pulse);
     g.strokeCircle(c.x, c.y, r);
 

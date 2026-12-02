@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { PLAYERS, TABLE, VIEW } from '../config/gameConfig';
-import { paintCanopyShadow, paintFlashRing, paintSoftDot, paintVignette } from './art/atmospherePainter';
+import { paintCanopyShadow, paintFlashRing, paintSoftDot } from './art/atmospherePainter';
 import { paintCourtyard } from './art/courtyardPainter';
 import { paintCaustic, paintMarbleCore, paintMarbleLighting, paintMarbleShadow } from './art/marblePainter';
 import { cssColor } from './textStyle';
@@ -14,7 +14,6 @@ import { Viewport } from './Viewport';
 export const TEX = {
   courtyard: 'courtyard',
   canopy: 'canopy-shadow',
-  vignette: 'vignette',
   shadow: 'marble-shadow',
   caustic: 'marble-caustic',
   marbleLight: 'marble-light',
@@ -45,7 +44,12 @@ export function causticTint(textureKey: string): number {
   return player?.color ?? 0xffffff;
 }
 
-export function generateTextures(scene: Phaser.Scene): void {
+/**
+ * Paints every texture. `courtyardScale` paints the courtyard at a higher
+ * resolution than the design size, so it stays sharp when the camera zooms in
+ * on high-density screens.
+ */
+export function generateTextures(scene: Phaser.Scene, courtyardScale = 1): void {
   TARGET_STYLES.forEach((style, i) => {
     canvasTexture(scene, TEX.target(i), MARBLE_TEX_SIZE, MARBLE_TEX_SIZE, (ctx) =>
       paintMarbleCore(ctx, MARBLE_TEX_SIZE, style),
@@ -64,12 +68,11 @@ export function generateTextures(scene: Phaser.Scene): void {
   canvasTexture(scene, TEX.dust, 32, 32, (ctx) => paintSoftDot(ctx, 32));
   canvasTexture(scene, TEX.flash, 64, 64, (ctx) => paintFlashRing(ctx, 64));
   canvasTexture(scene, TEX.canopy, 512, 512, (ctx) => paintCanopyShadow(ctx, 512));
-  canvasTexture(scene, TEX.vignette, VIEW.designWidth / 2, VIEW.designHeight / 2, (ctx, w, h) =>
-    paintVignette(ctx, w, h),
-  );
-  canvasTexture(scene, TEX.courtyard, VIEW.designWidth, VIEW.designHeight, (ctx, width, height) =>
-    paintCourtyard(ctx, { viewport: createViewport(), table: TABLE, width, height }),
-  );
+  const s = courtyardScale;
+  canvasTexture(scene, TEX.courtyard, Math.round(VIEW.designWidth * s), Math.round(VIEW.designHeight * s), (ctx) => {
+    ctx.scale(s, s);
+    paintCourtyard(ctx, { viewport: createViewport(), table: TABLE, width: VIEW.designWidth, height: VIEW.designHeight });
+  });
 }
 
 function canvasTexture(

@@ -5,14 +5,6 @@ const tuning = { grabRadius: 6, maxPullDistance: 14, minPower: 0.04 };
 const striker = { x: 0, z: 35 };
 
 describe('AimModel (pull-and-release)', () => {
-  it('only starts when the press is near the striker', () => {
-    const aim = new AimModel(tuning);
-    expect(aim.begin(striker, { x: 20, z: 35 })).toBe(false);
-    expect(aim.state.active).toBe(false);
-    expect(aim.begin(striker, { x: 3, z: 37 })).toBe(true);
-    expect(aim.state.active).toBe(true);
-  });
-
   it('shoots opposite to the pull, with power proportional to pull distance', () => {
     const aim = new AimModel(tuning);
     aim.begin(striker, striker);
@@ -25,6 +17,20 @@ describe('AimModel (pull-and-release)', () => {
     expect(shot).not.toBeNull();
     expect(shot!.power).toBeCloseTo(0.5);
     expect(aim.state.active).toBe(false);
+  });
+
+  it('measures the pull from where the press started, so the drag can start anywhere', () => {
+    const aim = new AimModel(tuning);
+    aim.begin(striker, { x: -20, z: 0 }); // finger far from the striker
+    expect(aim.state.power).toBe(0); // pressing alone is no pull
+    expect(aim.state.pointer).toEqual(striker);
+    aim.update({ x: -27, z: 0 }); // drag 7 cm to the left
+    expect(aim.state.direction.x).toBeCloseTo(1); // shot goes right
+    expect(aim.state.power).toBeCloseTo(0.5);
+    // The band is drawn back from the striker, not from the finger.
+    expect(aim.state.pointer.x).toBeCloseTo(-7);
+    expect(aim.state.pointer.z).toBeCloseTo(35);
+    expect(aim.state.touch).toEqual({ x: -27, z: 0 });
   });
 
   it('caps power at 1 for long pulls', () => {

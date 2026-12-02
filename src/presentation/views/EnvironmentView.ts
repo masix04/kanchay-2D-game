@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { VIEW } from '../../config/gameConfig';
 import { prefersReducedMotion } from '../motion';
 import { TEX } from '../textures';
 
@@ -11,17 +12,23 @@ import { TEX } from '../textures';
  *   3.5  effects (dust, chalk puffs, flashes)
  *   4.5  neem-tree shadow, swaying gently over everything on the floor
  *   5    aim guide
- *   9    vignette
+ *   (the vignette is a CSS layer over the canvas, so it frames the screen, not the world)
  *   10+  HUD, popups, banners
  */
-export const ENV_DEPTH = { courtyard: 0, canopy: 4.5, vignette: 9 } as const;
+export const ENV_DEPTH = { courtyard: 0, canopy: 4.5 } as const;
 
 export class EnvironmentView {
   private readonly canopy: Phaser.GameObjects.Image;
 
   constructor(scene: Phaser.Scene) {
-    const { width, height } = scene.scale.gameSize;
-    scene.add.image(0, 0, TEX.courtyard).setOrigin(0, 0).setDepth(ENV_DEPTH.courtyard);
+    // World space is the design size; the camera scales it to the screen.
+    const width = VIEW.designWidth;
+    const height = VIEW.designHeight;
+    scene.add
+      .image(0, 0, TEX.courtyard)
+      .setOrigin(0, 0)
+      .setDisplaySize(width, height)
+      .setDepth(ENV_DEPTH.courtyard);
 
     // The tree stands beyond the top-right corner; its shadow reaches into the courtyard.
     this.canopy = scene.add
@@ -30,12 +37,6 @@ export class EnvironmentView {
       .setDepth(ENV_DEPTH.canopy)
       .setBlendMode(Phaser.BlendModes.MULTIPLY)
       .setAlpha(0.85);
-
-    scene.add
-      .image(0, 0, TEX.vignette)
-      .setOrigin(0, 0)
-      .setDisplaySize(width, height)
-      .setDepth(ENV_DEPTH.vignette);
 
     if (!prefersReducedMotion()) {
       // Leaves stir in a light breeze.

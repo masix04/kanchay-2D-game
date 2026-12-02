@@ -6,6 +6,11 @@ import type { Viewport } from '../Viewport';
 
 /** Draw order of a marble's layers (see EnvironmentView for the full stack). */
 export const MARBLE_DEPTH = { shadow: 2, caustic: 2.1, core: 3, light: 3.1 } as const;
+/** Marbles lying in the gaddha bowl are drawn under everything still rolling on the floor. */
+const BOWL_DEPTH = { shadow: 1, core: 1.1, light: 1.15 } as const;
+/** Marbles in the bowl look a little smaller and darker: they lie below the floor, partly in shade. */
+export const BOWL_MARBLE_SCALE = 0.78;
+const BOWL_TINT = 0xb8a48e;
 
 /**
  * One marble on screen, in four layers driven by physics snapshots:
@@ -77,31 +82,60 @@ export class MarbleView {
   /** Restores a marble that sank or faded, e.g. the striker at the start of a turn. */
   reset(): void {
     this.scene.tweens.killTweensOf(this.layers);
+    this.shadow.setDepth(MARBLE_DEPTH.shadow);
+    this.caustic.setDepth(MARBLE_DEPTH.caustic);
+    this.core.setDepth(MARBLE_DEPTH.core);
+    this.light.setDepth(MARBLE_DEPTH.light);
     this.core.setScale(this.base.core).setAlpha(1).clearTint().setVisible(true);
     this.light.setScale(this.base.core).setAlpha(1).setVisible(true);
     this.shadow.setScale(this.base.shadowX, this.base.shadowY).setAlpha(1).setVisible(true);
     this.caustic.setScale(this.base.caustic).setAlpha(0.55).setVisible(true);
   }
 
-  /** Rolls into the hole, shrinking and darkening as it drops. */
-  sinkInto(holeCenter: Vec2): void {
-    const hole = this.viewport.toScreen(holeCenter);
-    this.scene.tweens.killTweensOf(this.layers);
-    this.shadow.setVisible(false);
+  /**
+   * Shows a striker waiting for its owner's next turn, faded, where it will be
+   * played from. It is not on the floor physically, so it is drawn under
+   * everything that is.
+   */
+  showParked(position: Vec2, coreTexture: string): void {
+    this.reset();
+    this.setTexture(coreTexture);
+    this.setPosition(position);
     this.caustic.setVisible(false);
-    this.core.setTint(0x8a7a6a);
+    this.shadow.setDepth(BOWL_DEPTH.shadow).setAlpha(0.3);
+    this.core.setDepth(BOWL_DEPTH.core).setAlpha(0.5);
+    this.light.setDepth(BOWL_DEPTH.light).setAlpha(0.4);
+  }
+
+  hide(): void {
+    this.scene.tweens.killTweensOf(this.layers);
+    for (const layer of this.layers) layer.setVisible(false);
+  }
+
+  /**
+   * Rolls down into the gaddha bowl and settles at `slot`, where it stays in view.
+   * `order` stacks later marbles on top of earlier ones.
+   */
+  dropIntoBowl(slot: Vec2, order: number): void {
+    const to = this.viewport.toScreen(slot);
+    const r = this.radiusPx * BOWL_MARBLE_SCALE;
+    this.scene.tweens.killTweensOf(this.layers);
+    this.caustic.setVisible(false);
+    const lift = order * 0.01;
+    this.shadow.setDepth(BOWL_DEPTH.shadow + lift);
+    this.core.setDepth(BOWL_DEPTH.core + lift).setTint(BOWL_TINT);
+    this.light.setDepth(BOWL_DEPTH.light + lift);
+    const scale = this.base.core * BOWL_MARBLE_SCALE;
+    const tween = { duration: 420, ease: 'Quad.easeOut' };
+    this.scene.tweens.add({ targets: [this.core, this.light], x: to.x, y: to.y, scale, ...tween });
     this.scene.tweens.add({
-      targets: [this.core, this.light],
-      x: hole.x,
-      y: hole.y,
-      scale: this.base.core * 0.5,
-      alpha: 0,
-      duration: 380,
-      ease: 'Quad.easeIn',
-      onComplete: () => {
-        this.core.setVisible(false);
-        this.light.setVisible(false);
-      },
+      targets: this.shadow,
+      x: to.x + r * 0.25,
+      y: to.y + r * 0.35,
+      scaleX: this.base.shadowX * BOWL_MARBLE_SCALE * 0.85,
+      scaleY: this.base.shadowY * BOWL_MARBLE_SCALE * 0.85,
+      alpha: 0.8,
+      ...tween,
     });
   }
 

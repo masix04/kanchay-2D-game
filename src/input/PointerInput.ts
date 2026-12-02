@@ -36,8 +36,10 @@ export class PointerInput {
     input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onUp, this);
   }
 
+  /** Screen → design pixels through the camera (which zooms per screen size), then → centimetres. */
   private toWorld(pointer: Phaser.Input.Pointer): Vec2 {
-    return this.viewport.toWorld(pointer.x, pointer.y);
+    const p = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    return this.viewport.toWorld(p.x, p.y);
   }
 
   private onDown(pointer: Phaser.Input.Pointer): void {

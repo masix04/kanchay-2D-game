@@ -21,9 +21,18 @@ the setting that controls each rule is shown in `code`.
   the other player shoots first in the next one.
 - Scoring does **not** give an extra shot; the turn always passes to the other player
   (`extraShotOnScore: false`).
-- Before each shot, the active player places their striker anywhere on the
-  **shooting ring**, just outside the chalk circle.
-- Only the active player's striker is in play.
+- **Where you shoot from:** for their first shot, each player places their striker
+  anywhere on the **shooting ring**, just outside the chalk circle.
+- After that, a player shoots from **wherever their striker stopped**, however far
+  away. The striker leaving the circle is never a penalty and never scores; a long
+  way out simply makes the next shot harder.
+- A striker that stops **inside the shooting ring** (including inside the chalk
+  circle) is moved straight back out onto the ring, at the same angle, so nobody ever
+  shoots from among the marbles. (`src/core/strikerStart.ts`)
+- After a **foul** the striker goes back onto the ring and may be placed again; after a
+  **re-rack** both players place their strikers on the ring again.
+- Only the active player's striker is in play. The other player's striker is shown,
+  faded, where they will shoot from, but it is not an obstacle.
 - A shot ends only when every marble has stopped moving. No new shot can start before then.
 - A shot that touches nothing is valid; it simply uses up the shot.
 
@@ -43,7 +52,10 @@ the setting that controls each rule is shown in `code`.
 
 ## The gaddha
 
-- The ground slopes into the gaddha: a marble that stops on its rim rolls in.
+- The gaddha is a shallow bowl: the hole plus a sloped rim. A marble that stops on the
+  rim rolls in.
+- Marbles that drop in **stay in the bowl**, in view, until the marbles are re-racked
+  (or until they go back into the circle after a foul).
 - A marble whose centre passes over the hole drops in if it is moving slowly;
   a fast marble skips across. (Tuning: `GADDHA_PHYSICS` in `src/config/gameConfig.ts`.)
 
