@@ -1,4 +1,4 @@
-# Desi Kanche — Match Rules
+# Desi Kanchay — Match Rules
 
 This is the reference specification for the game's rules. Any version of the
 game — this HTML5 build or a future 3D build — should behave as described here.

@@ -33,9 +33,9 @@ export interface MarbleSpec {
   readonly mass: number;
 }
 
-/** A typical kancha is ~1.6–2.5 cm across; slightly enlarged for readability. */
+/** A typical marble is ~1.6–2.5 cm across; slightly enlarged for readability. */
 export const TARGET_MARBLE: MarbleSpec = { radius: 1.2, mass: 5 };
-/** The striker ("bantaa") is a little bigger and heavier. */
+/** The striker is a little bigger and heavier. */
 export const STRIKER_MARBLE: MarbleSpec = { radius: 1.45, mass: 8 };
 
 export const PHYSICS: PhysicsTuning = {

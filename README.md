@@ -1,7 +1,9 @@
-# Desi Kanche
+# Desi Kanchay
 
-A traditional Pakistani courtyard marbles game for desktop and mobile browsers,
-built with TypeScript, Phaser 3, Matter.js and Vite.
+**Bantay / Marbles game.** The traditional Pakistani courtyard marbles game, also spelled
+*Kanche*, for desktop and mobile browsers. Built with TypeScript, Phaser 3, Matter.js and Vite.
+
+The name and taglines are defined once in `src/config/brand.ts`, and every screen reads them from there.
 
 ## Run it
 
@@ -15,7 +17,7 @@ npm run preview     # serve the production build
 ```
 
 The production build uses relative paths, so `dist/` also works through Laragon at
-`http://localhost/my-games/banttaey/dist/`.
+`http://localhost/my-games/desi-kanchay/dist/`.
 
 ## Controls (Milestone 1 sandbox)
 

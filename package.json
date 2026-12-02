@@ -1,7 +1,7 @@
 {
-  "name": "desi-kanche",
+  "name": "desi-kanchay",
   "version": "0.1.0",
-  "description": "Desi Kanche — a traditional Pakistani courtyard marbles game (HTML5)",
+  "description": "Desi Kanchay (Kanche, Bantay) — the traditional Pakistani courtyard marbles game (HTML5)",
   "private": true,
   "type": "module",
   "scripts": {

@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   // Relative base so the production build also works from a Laragon sub-folder,
-  // e.g. http://localhost/my-games/banttaey/dist/
+  // e.g. http://localhost/my-games/desi-kanchay/dist/
   base: './',
   server: {
     port: 5173,

@@ -9,6 +9,7 @@ import {
   TARGET_MARBLE,
   VIEW,
 } from '../../config/gameConfig';
+import { BRAND } from '../../config/brand';
 import { LAYOUT_ORDER, LAYOUTS, type LayoutId } from '../../config/layouts';
 import { launchVelocity } from '../../core/shot';
 import type { ShotCommand } from '../../core/types';
@@ -154,10 +155,14 @@ export class GameScene extends Phaser.Scene {
 
   private createHud(): void {
     this.add
-      .text(24, 18, 'DESI KANCHE', { ...TEXT_STYLE, fontSize: '28px', fontStyle: 'bold' })
+      .text(24, 18, BRAND.title.toUpperCase(), { ...TEXT_STYLE, fontSize: '28px', fontStyle: 'bold' })
       .setDepth(10);
     this.add
-      .text(24, 54, 'Milestone 1 · physics sandbox', { ...TEXT_STYLE, fontSize: '16px', color: '#f3d9a4' })
+      .text(24, 54, `${BRAND.subtitle}  ·  Milestone 1 sandbox`, {
+        ...TEXT_STYLE,
+        fontSize: '16px',
+        color: '#f3d9a4',
+      })
       .setDepth(10);
     this.statusText = this.add
       .text(VIEW.designWidth - 24, 18, '', { ...TEXT_STYLE, align: 'right' })

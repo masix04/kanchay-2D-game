@@ -1,10 +1,14 @@
 import Phaser from 'phaser';
 import './style.css';
+import { BRAND } from './config/brand';
 import { VIEW } from './config/gameConfig';
 import { BootScene } from './presentation/scenes/BootScene';
 import { GameScene } from './presentation/scenes/GameScene';
 
+document.title = `${BRAND.title} — ${BRAND.subtitle}`;
+
 new Phaser.Game({
+  title: BRAND.title,
   type: Phaser.AUTO,
   parent: 'game',
   width: VIEW.designWidth,
