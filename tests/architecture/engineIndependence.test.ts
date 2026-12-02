@@ -1,0 +1,46 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * Guards the 3D-portability boundary: gameplay rules, config and pure input
+ * logic must never depend on the rendering engine (Phaser) or the physics
+ * engine (Matter.js). Only adapters may import them.
+ */
+const SRC = fileURLToPath(new URL('../../src', import.meta.url));
+
+const filesIn = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    return statSync(full).isDirectory() ? filesIn(full) : full.endsWith('.ts') ? [full] : [];
+  });
+
+const importsOf = (file: string): string[] =>
+  [...readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*?from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+
+const violations = (files: string[], forbidden: RegExp): string[] =>
+  files.flatMap((f) =>
+    importsOf(f)
+      .filter((spec) => forbidden.test(spec))
+      .map((spec) => `${relative(SRC, f)} imports "${spec}"`),
+  );
+
+describe('engine independence', () => {
+  it('core/ and config/ import neither Phaser nor Matter.js nor the presentation layer', () => {
+    const files = [...filesIn(join(SRC, 'core')), ...filesIn(join(SRC, 'config'))];
+    expect(files.length).toBeGreaterThan(0);
+    expect(violations(files, /^phaser|^matter-js|presentation\//)).toEqual([]);
+  });
+
+  it('simulation/ never imports Phaser (only the Matter adapter may import Matter.js)', () => {
+    const files = filesIn(join(SRC, 'simulation'));
+    expect(violations(files, /^phaser|presentation\//)).toEqual([]);
+    const matterUsers = files.filter((f) => importsOf(f).includes('matter-js'));
+    expect(matterUsers.map((f) => relative(SRC, f))).toEqual([join('simulation', 'MatterPhysicsWorld.ts')]);
+  });
+
+  it('AimModel (gesture logic) is engine-free', () => {
+    expect(violations([join(SRC, 'input', 'AimModel.ts')], /^phaser|^matter-js|presentation\//)).toEqual([]);
+  });
+});
