@@ -131,7 +131,11 @@ src/
 tests/           Vitest suites; physics runs headlessly in Node
 docs/RULES.md    The rules specification
 docs/KANCHAY_3D_HANDOFF.md  Plan for Kanchay 3D (Three.js), shared code and portal readiness
+docs/MULTIPLAYER_PLAN.md    Plan for online play with friends on their own devices (not built yet)
 ```
+
+**Online play** (two friends, each on their own device) is planned but not built yet. The plan covers
+requirements, tools, cost (free to start) and milestones: see [docs/MULTIPLAYER_PLAN.md](docs/MULTIPLAYER_PLAN.md).
 
 ## Look and feel (Milestone 4)
 

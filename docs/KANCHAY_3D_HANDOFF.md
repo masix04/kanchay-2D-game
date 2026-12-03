@@ -376,6 +376,9 @@ later.
     computer's shots in the `MatchRecord` too, because its aiming mistakes are random.
   - **Asynchronous online matches:** each shot is a command, the server replays it, and the
     opponent takes their turn later.
+  - **Live online matches with a friend:** planned for the 2D game in
+    [MULTIPLAYER_PLAN.md](MULTIPLAYER_PLAN.md). Its messages and room client are kept engine-free
+    so this game can reuse them.
 
   Tournaments fit naturally on top of the asynchronous matches.
 
