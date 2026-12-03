@@ -1,7 +1,7 @@
 import { length, normalize, sub, ZERO, type Vec2 } from '../core/vec2';
 
 export interface AimTuning {
-  /** A press this close (cm) to the striker always aims, even on the shooting ring. Generous for fingers. */
+  /** A press this close (cm) to the striker always aims, even on the throwing line. Generous for fingers. */
   readonly grabRadius: number;
   /** Pull distance (cm) that gives full power. */
   readonly maxPullDistance: number;

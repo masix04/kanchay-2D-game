@@ -1,3 +1,9 @@
+import {
+  designColours,
+  type GlassPattern,
+  STRIKER_DESIGNS,
+  type StrikerDesignId,
+} from '../../config/strikerDesigns';
 import { mulberry32, randRange } from './random';
 
 /**
@@ -18,26 +24,167 @@ export interface MarbleStyle {
   readonly vane: string;
   readonly vanes: number;
   readonly seed: number;
+  /** What is inside the glass; cat's-eye vanes when left out. `vane` is its colour. */
+  readonly pattern?: GlassPattern;
 }
 
 export function paintMarbleCore(ctx: CanvasRenderingContext2D, size: number, style: MarbleStyle): void {
   const c = size / 2;
   const r = c - 1;
   const rand = mulberry32(Math.round(style.seed * 1000) + 3);
+  const pattern = style.pattern ?? 'cats-eye';
   ctx.save();
   ctx.beginPath();
   ctx.arc(c, c, r, 0, Math.PI * 2);
   ctx.clip();
 
   // Glass body: slightly brighter in the middle where it is thinnest to look through.
+  // Opaque pearl is lit more evenly.
   const body = ctx.createRadialGradient(c, c, r * 0.1, c, c, r);
-  body.addColorStop(0, shade(style.glass, 0.25));
+  body.addColorStop(0, shade(style.glass, pattern === 'pearl' ? 0.4 : 0.25));
   body.addColorStop(0.6, style.glass);
-  body.addColorStop(1, shade(style.glass, -0.3));
+  body.addColorStop(1, shade(style.glass, pattern === 'pearl' ? -0.15 : -0.3));
   ctx.fillStyle = body;
   ctx.fillRect(0, 0, size, size);
 
-  // Cat's-eye vanes: a darker "back" copy offset slightly gives them depth inside the glass.
+  if (pattern === 'cats-eye') paintVanes(ctx, c, r, style);
+  else PATTERN_PAINTERS[pattern](ctx, c, r, style, rand);
+
+  // A few tiny air bubbles: they turn with the marble, which sells the roll.
+  // Opaque pearl has none: its sheen shows the roll instead.
+  if (pattern !== 'pearl') {
+    for (let i = 0; i < 4; i++) {
+      const a = rand() * Math.PI * 2;
+      const d = randRange(rand, 0.2, 0.75) * r;
+      const br = randRange(rand, 0.025, 0.05) * size;
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+type PatternPainter = (
+  ctx: CanvasRenderingContext2D,
+  c: number,
+  r: number,
+  style: MarbleStyle,
+  rand: () => number,
+) => void;
+
+const PATTERN_PAINTERS: Record<Exclude<GlassPattern, 'cats-eye'>, PatternPainter> = {
+  /** Ribbons curling out from the middle, like a hand-made swirl marble. */
+  swirl(ctx, c, r, style) {
+    const arms = 3;
+    for (const [offset, colour, alpha, width] of [
+      [r * 0.05, shade(style.vane, -0.5), 0.45, 0.2],
+      [0, style.vane, 0.85, 0.14],
+    ] as const) {
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = colour;
+      ctx.lineCap = 'round';
+      for (let arm = 0; arm < arms; arm++) {
+        const start = style.seed + (arm * Math.PI * 2) / arms;
+        const steps = 24;
+        for (let i = 0; i < steps; i++) {
+          const t0 = i / steps;
+          const t1 = (i + 1) / steps;
+          const point = (t: number) => {
+            const a = start + t * 3.6;
+            return [c + offset + Math.cos(a) * t * r * 0.95, c + offset + Math.sin(a) * t * r * 0.95] as const;
+          };
+          const [x0, y0] = point(t0);
+          const [x1, y1] = point(t1);
+          // Thickest in the middle of each ribbon, thin at both ends.
+          ctx.lineWidth = r * width * Math.sin(Math.PI * (t0 * 0.85 + 0.1));
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  },
+
+  /** Bold bands around the marble, bent like lines drawn on a ball. */
+  stripes(ctx, c, r, style) {
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(style.seed);
+    for (const [offset, colour, alpha] of [
+      [r * 0.05, shade(style.vane, -0.45), 0.5],
+      [0, style.vane, 0.95],
+    ] as const) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = colour;
+      for (const band of [-0.62, 0, 0.62]) {
+        const y = band * r + offset;
+        const half = r * 0.13;
+        const bend = r * 0.18 * (1 - Math.abs(band));
+        ctx.beginPath();
+        ctx.moveTo(-r * 1.1, y - half);
+        ctx.quadraticCurveTo(0, y - half - bend, r * 1.1, y - half);
+        ctx.lineTo(r * 1.1, y + half);
+        ctx.quadraticCurveTo(0, y + half - bend, -r * 1.1, y + half);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  },
+
+  /** Milky glass with a soft coloured sheen that drifts round as it rolls. */
+  pearl(ctx, c, r, style) {
+    for (const [angle, dist, size, alpha] of [
+      [style.seed, 0.45, 0.6, 0.55],
+      [style.seed + 2.4, 0.5, 0.45, 0.35],
+      [style.seed + 4.1, 0.3, 0.35, 0.3],
+    ] as const) {
+      const x = c + Math.cos(angle) * dist * r;
+      const y = c + Math.sin(angle) * dist * r;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, size * r);
+      g.addColorStop(0, style.vane);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = g;
+      ctx.fillRect(c - r, c - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+  },
+
+  /** Dark glass full of tiny golden stars, with a faint glowing band. */
+  speckle(ctx, c, r, style, rand) {
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.rotate(style.seed);
+    const band = ctx.createLinearGradient(0, -r * 0.45, 0, r * 0.45);
+    band.addColorStop(0, 'rgba(255,255,255,0)');
+    band.addColorStop(0.5, style.vane);
+    band.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = band;
+    ctx.fillRect(-r, -r * 0.45, r * 2, r * 0.9);
+    ctx.restore();
+    for (let i = 0; i < 46; i++) {
+      const a = rand() * Math.PI * 2;
+      const d = Math.sqrt(rand()) * r * 0.95;
+      const big = rand() < 0.15;
+      ctx.globalAlpha = randRange(rand, 0.55, 1);
+      ctx.fillStyle = rand() < 0.75 ? style.vane : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, r * (big ? 0.06 : randRange(rand, 0.015, 0.035)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  },
+};
+
+/** Cat's-eye vanes: a darker "back" copy offset slightly gives them depth inside the glass. */
+function paintVanes(ctx: CanvasRenderingContext2D, c: number, r: number, style: MarbleStyle): void {
   for (const [offset, colour, alpha] of [
     [r * 0.05, shade(style.vane, -0.45), 0.55],
     [0, style.vane, 0.92],
@@ -64,18 +211,18 @@ export function paintMarbleCore(ctx: CanvasRenderingContext2D, size: number, sty
     }
   }
   ctx.globalAlpha = 1;
+}
 
-  // A few tiny air bubbles: they turn with the marble, which sells the roll.
-  for (let i = 0; i < 4; i++) {
-    const a = rand() * Math.PI * 2;
-    const d = randRange(rand, 0.2, 0.75) * r;
-    const br = randRange(rand, 0.025, 0.05) * size;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.beginPath();
-    ctx.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, br, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
+/** The style a striker design is painted with, for a player whose colour is `playerColour` ('#rrggbb'). */
+export function strikerStyle(id: StrikerDesignId, playerColour: string): MarbleStyle {
+  const { glass, accent } = designColours(id, playerColour);
+  return { glass, vane: accent, vanes: 3, seed: 0.4, pattern: STRIKER_DESIGNS[id].pattern };
+}
+
+/** A finished marble (core plus lighting) in one picture, e.g. for a menu. */
+export function paintMarblePreview(ctx: CanvasRenderingContext2D, size: number, style: MarbleStyle): void {
+  paintMarbleCore(ctx, size, style);
+  paintMarbleLighting(ctx, size);
 }
 
 /** Shared, colourless lighting overlay drawn on top of every marble core. */

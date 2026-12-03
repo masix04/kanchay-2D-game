@@ -31,7 +31,7 @@ describe('sound mixing', () => {
     expect(hapticFor('gaddha', 1)).toBeGreaterThan(0);
     expect(Array.isArray(hapticFor('foul', 1))).toBe(true);
     expect(hapticFor('ui', 1)).toBeNull();
-    expect(hapticFor('chalk', 1)).toBeNull();
+    expect(hapticFor('ui', 1)).toBeNull();
   });
 
   it('volume follows a perceptual curve', () => {

@@ -15,12 +15,11 @@ export class AimGuideView {
   constructor(
     scene: Phaser.Scene,
     private readonly viewport: Viewport,
-    private readonly strikerRadiusCm: number,
   ) {
     this.g = scene.add.graphics().setDepth(5);
   }
 
-  render(aim: AimState): void {
+  render(aim: AimState, strikerRadiusCm: number): void {
     const g = this.g;
     g.clear();
     if (!aim.active) return;
@@ -44,7 +43,7 @@ export class AimGuideView {
     g.fillStyle(0xffffff, 0.35).fillCircle(p.x, p.y, 6);
 
     // Power ring around the striker.
-    const ringR = vp.px(this.strikerRadiusCm) + 7;
+    const ringR = vp.px(strikerRadiusCm) + 7;
     g.lineStyle(3, 0x000000, 0.25).strokeCircle(a.x, a.y, ringR);
     if (aim.power > 0) {
       g.lineStyle(4, color, 0.95);

@@ -3,11 +3,13 @@ import type { MarbleLayout } from '../config/layouts';
 import { svg } from './dom';
 
 const MARBLE_COLOURS = ['#1f9d55', '#2563eb', '#f97316', '#dc2626', '#eab308', '#0d9488', '#7c3aed'];
+/** Half the width (cm) of ground each preview shows: enough for every layout, at the same scale. */
+const PREVIEW_RADIUS = 21;
 
-/** A small drawing of a layout (chalk circle, gaddha and marbles) for the layout picker. */
+/** A small drawing of a layout (gaddha and marbles) for the layout picker. */
 export function layoutPreview(layout: MarbleLayout): SVGSVGElement {
-  const r = TABLE.circleRadius;
-  const pad = 3;
+  const r = PREVIEW_RADIUS;
+  const pad = 2;
   const marbles = layout.positions.map((p, i) =>
     svg('circle', {
       cx: p.x,
@@ -27,7 +29,7 @@ export function layoutPreview(layout: MarbleLayout): SVGSVGElement {
       class: 'layout-preview',
     },
     svg('circle', { cx: 0, cy: 0, r: r + pad, fill: '#b68b5c' }),
-    svg('circle', { cx: 0, cy: 0, r, fill: 'none', stroke: '#f7f2e6', 'stroke-width': 0.9 }),
+
     svg('circle', { cx: 0, cy: 0, r: TABLE.gaddhaRadius, fill: '#1b1008' }),
     ...marbles,
   );

@@ -12,15 +12,15 @@ export type MatchEndReason =
   /** All regular shots were used. */
   | 'shots-exhausted'
   /** A player led after a pair of sudden-death shots. */
-  | 'sudden-death';
+  | 'sudden-death'
+  /** Still level after the pair: the closer striker to the gaddha won. */
+  | 'closest-striker';
 
 export type Foul = 'striker-in-gaddha';
 
-export type ScoreKind = 'knockout' | 'gaddha';
-
+/** A target marble that dropped into the gaddha. */
 export interface ScoreEvent {
   readonly marbleId: string;
-  readonly kind: ScoreKind;
   /** Points actually awarded (0 when a foul voided the shot). */
   readonly points: number;
   /** True when a foul cancelled these points. */
@@ -46,8 +46,8 @@ export interface ShotReport {
   readonly points: number;
   readonly scores: Scores;
   /**
-   * Target marbles that stay in play although they left the circle or fell in
-   * the gaddha (a foul shot). The caller puts them back inside the circle.
+   * Target marbles that stay in play although they fell in the gaddha (a foul
+   * shot). The caller puts them back on the ground.
    */
   readonly returnedToPlay: readonly string[];
   /** True when the marbles ran out level and every target was put back. */
@@ -56,6 +56,8 @@ export interface ShotReport {
   readonly suddenDeathStarted: boolean;
   /** True when the next shot is a reply to an opponent who reached the winning score. */
   readonly replyShotNext: boolean;
+  /** True when the shooter scored and shoots again. */
+  readonly bonusShotNext: boolean;
   /** Set when this shot ended the match. */
   readonly result: MatchResult | null;
   /** Who shoots next, or null when the match is over. */
@@ -82,8 +84,13 @@ export class Match {
   private targets: Set<string>;
   private activeIndex = 0;
   private currentPhase: MatchPhase = 'awaiting-shot';
-  private regularShotsTaken = 0;
+  /** Regular turns used up; a scoring shot that earns a bonus shot does not use one. */
+  private turnsUsed = 0;
+  private totalShots = 0;
   private suddenDeathShotsTaken = 0;
+  private bonusShot = false;
+  /** How far from the gaddha each player's striker stopped, in the current sudden-death pair. */
+  private readonly pairDistance = new Map<PlayerId, number>();
   private inSuddenDeath = false;
   private rerackedThisShot = false;
   private finalResult: MatchResult | null = null;
@@ -146,16 +153,21 @@ export class Match {
     return this.currentPhase !== 'finished' && this.replyOwed();
   }
 
-  /** Total shots taken so far, including sudden death. */
-  get shotsTaken(): number {
-    return this.regularShotsTaken + this.suddenDeathShotsTaken;
+  /** True when the next shot is a bonus earned by scoring. */
+  get isBonusShot(): boolean {
+    return this.currentPhase !== 'finished' && this.bonusShot;
   }
 
-  /** Regular shots left; in sudden death, shots left in the current pair. */
+  /** Total shots taken so far, including bonus shots and sudden death. */
+  get shotsTaken(): number {
+    return this.totalShots;
+  }
+
+  /** Regular turns left; in sudden death, shots left in the current pair. */
   get shotsRemaining(): number {
     if (this.currentPhase === 'finished') return 0;
     if (this.inSuddenDeath) return 2 - (this.suddenDeathShotsTaken % 2);
-    return Math.max(0, this.rules.sharedShots - this.regularShotsTaken);
+    return Math.max(0, this.rules.sharedShots - this.turnsUsed);
   }
 
   get result(): MatchResult | null {
@@ -184,19 +196,26 @@ export class Match {
     const points = events.reduce((sum, e) => sum + e.points, 0);
     this.score.set(shooter, this.scoreOf(shooter) + points);
     this.shotsBy.set(shooter, this.shotsTakenBy(shooter) + 1);
+    this.totalShots++;
+    const bonus = this.rules.extraShotOnScore && !this.inSuddenDeath && points > 0 && foul === null;
     if (this.inSuddenDeath) this.suddenDeathShotsTaken++;
-    else this.regularShotsTaken++;
+    else if (!bonus) this.turnsUsed++;
+
+    if (this.inSuddenDeath) {
+      this.pairDistance.set(shooter, foul ? Infinity : (outcome.strikerToGaddha ?? Infinity));
+    }
 
     const wasSuddenDeath = this.inSuddenDeath;
     this.rerackedThisShot = false;
     this.finalResult = this.checkForEnd();
     const suddenDeathStarted = !wasSuddenDeath && this.inSuddenDeath;
 
+    this.bonusShot = bonus && !this.finalResult;
     if (this.finalResult) {
       this.currentPhase = 'finished';
     } else {
       this.currentPhase = 'awaiting-shot';
-      this.passTurn(points > 0 && foul === null, suddenDeathStarted);
+      this.passTurn(bonus, suddenDeathStarted);
     }
 
     return {
@@ -210,6 +229,7 @@ export class Match {
       reracked: this.rerackedThisShot,
       suddenDeathStarted,
       replyShotNext: this.isReplyShot,
+      bonusShotNext: this.isBonusShot,
       result: this.finalResult,
       nextPlayerId: this.finalResult ? null : this.activePlayerId,
     };
@@ -217,20 +237,15 @@ export class Match {
 
   // --- Internals ------------------------------------------------------------
 
-  /** Scores the marbles that left play. On a foul the points are void and the marbles may return. */
+  /** Scores the marbles that fell in. On a foul the points are void and the marbles may return. */
   private collectScoreEvents(outcome: ShotOutcome, voided: boolean): ScoreEvent[] {
     const events: ScoreEvent[] = [];
     const keepInPlay = voided && this.rules.foulReturnsMarbles;
-    const take = (ids: readonly string[], kind: ScoreKind, value: number) => {
-      for (const marbleId of ids) {
-        if (!this.targets.has(marbleId)) continue; // unknown or already scored
-        if (events.some((e) => e.marbleId === marbleId)) continue;
-        if (!keepInPlay) this.targets.delete(marbleId);
-        events.push({ marbleId, kind, points: voided ? 0 : value, voided });
-      }
-    };
-    take(outcome.inGaddha, 'gaddha', this.rules.gaddhaPoints);
-    take(outcome.knockedOut, 'knockout', this.rules.knockoutPoints);
+    for (const marbleId of new Set(outcome.inGaddha)) {
+      if (!this.targets.has(marbleId)) continue; // unknown or already scored
+      if (!keepInPlay) this.targets.delete(marbleId);
+      events.push({ marbleId, points: voided ? 0 : this.rules.gaddhaPoints, voided });
+    }
     return events;
   }
 
@@ -243,8 +258,10 @@ export class Match {
         if (leader) return this.resultFor(leader, 'targets-cleared');
         this.rerack();
       }
-      const pairComplete = this.suddenDeathShotsTaken % 2 === 0;
-      return pairComplete && leader ? this.resultFor(leader, 'sudden-death') : null;
+      if (this.suddenDeathShotsTaken % 2 !== 0) return null;
+      if (leader) return this.resultFor(leader, 'sudden-death');
+      const closer = this.rules.tieBreak === 'closest-striker' ? this.closerStriker() : null;
+      return closer ? this.resultFor(closer, 'closest-striker') : null;
     }
 
     // 1. Reaching the winning score wins, once both players have shot equally often.
@@ -256,8 +273,8 @@ export class Match {
     if (this.targets.size === 0) {
       return leader ? this.resultFor(leader, 'targets-cleared') : this.level('targets-cleared');
     }
-    // 3. Regular shots used up: the higher score wins.
-    if (this.regularShotsTaken >= this.rules.sharedShots) {
+    // 3. Regular turns used up: the higher score wins.
+    if (this.turnsUsed >= this.rules.sharedShots) {
       return leader ? this.resultFor(leader, 'shots-exhausted') : this.level('shots-exhausted');
     }
     return null;
@@ -267,8 +284,8 @@ export class Match {
   private level(reason: MatchEndReason): MatchResult | null {
     if (this.rules.tieBreak === 'draw') return this.resultFor(null, reason);
     if (this.targets.size === 0) this.rerack();
-    // Regular shots continue after a re-rack; otherwise it is sudden death.
-    if (reason !== 'targets-cleared' || this.regularShotsTaken >= this.rules.sharedShots) {
+    // Regular turns continue after a re-rack; otherwise it is sudden death.
+    if (reason !== 'targets-cleared' || this.turnsUsed >= this.rules.sharedShots) {
       this.inSuddenDeath = true;
     }
     return null;
@@ -287,16 +304,25 @@ export class Match {
     return reached && this.shotsTakenBy(a) !== this.shotsTakenBy(b);
   }
 
-  private passTurn(scored: boolean, suddenDeathStarted: boolean): void {
+  private passTurn(bonus: boolean, suddenDeathStarted: boolean): void {
     if (suddenDeathStarted) {
       this.activeIndex = 0; // the first player always opens sudden death
     } else if (this.replyOwed()) {
-      // The player with fewer shots replies, whatever the extra-shot rule says.
+      // The player with fewer shots replies.
       const [a, b] = this.players;
       this.activeIndex = this.shotsTakenBy(a) < this.shotsTakenBy(b) ? 0 : 1;
-    } else if (!(scored && this.rules.extraShotOnScore && !this.inSuddenDeath)) {
+    } else if (!bonus) {
       this.activeIndex = 1 - this.activeIndex;
     }
+  }
+
+  /** Whose striker stopped nearer the gaddha in this pair; null if neither can be told apart. */
+  private closerStriker(): PlayerId | null {
+    const [a, b] = this.players;
+    const da = this.pairDistance.get(a) ?? Infinity;
+    const db = this.pairDistance.get(b) ?? Infinity;
+    if (da === db) return null; // e.g. both fouled: play another pair
+    return da < db ? a : b;
   }
 
   /** The player with the higher score, or null when level. */

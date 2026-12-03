@@ -92,21 +92,6 @@ export class MarbleView {
     this.caustic.setScale(this.base.caustic).setAlpha(0.55).setVisible(true);
   }
 
-  /**
-   * Shows a striker waiting for its owner's next turn, faded, where it will be
-   * played from. It is not on the floor physically, so it is drawn under
-   * everything that is.
-   */
-  showParked(position: Vec2, coreTexture: string): void {
-    this.reset();
-    this.setTexture(coreTexture);
-    this.setPosition(position);
-    this.caustic.setVisible(false);
-    this.shadow.setDepth(BOWL_DEPTH.shadow).setAlpha(0.3);
-    this.core.setDepth(BOWL_DEPTH.core).setAlpha(0.5);
-    this.light.setDepth(BOWL_DEPTH.light).setAlpha(0.4);
-  }
-
   hide(): void {
     this.scene.tweens.killTweensOf(this.layers);
     for (const layer of this.layers) layer.setVisible(false);

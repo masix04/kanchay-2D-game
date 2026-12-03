@@ -1,3 +1,5 @@
+import type { Bounds } from '../core/geometry';
+import type { Obstacle } from '../core/obstacles';
 import type { Vec2 } from '../core/vec2';
 import type { HoleSpec } from './holes';
 
@@ -27,7 +29,7 @@ export interface MarbleSnapshot {
 
 export interface CollisionEvent {
   readonly marbleA: string;
-  /** The other marble, or null when the marble hit the courtyard boundary. */
+  /** The other marble, or null when the marble hit the courtyard boundary or an obstacle. */
   readonly marbleB: string | null;
   /** Closing speed along the contact normal just before impact (cm/s). */
   readonly impactSpeed: number;
@@ -46,12 +48,7 @@ export interface CaptureEvent {
 
 export type CaptureListener = (event: CaptureEvent) => void;
 
-export interface WorldBounds {
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minZ: number;
-  readonly maxZ: number;
-}
+export type WorldBounds = Bounds;
 
 export interface PhysicsTuning {
   /** Fixed simulation step in milliseconds. Small steps prevent fast marbles tunnelling. */
@@ -66,6 +63,8 @@ export interface PhysicsTuning {
   readonly restitution: number;
   /** Surface friction between marbles, 0..1. */
   readonly friction: number;
+  /** Steepest push (cm/s²) of a bump's slope, see bumps.ts. No bumps push when left out. */
+  readonly bumpSlope?: number;
 }
 
 export interface PhysicsWorldOptions {
@@ -73,6 +72,8 @@ export interface PhysicsWorldOptions {
   readonly tuning: PhysicsTuning;
   /** Holes in the floor (the gaddha). Captured marbles leave the world. */
   readonly holes?: readonly HoleSpec[];
+  /** Fixed things lying on the floor. */
+  readonly obstacles?: readonly Obstacle[];
 }
 
 export interface PhysicsWorld {
@@ -100,7 +101,9 @@ export interface PhysicsWorld {
    * The marble has already been removed from the world when the listener runs.
    */
   onCapture(listener: CaptureListener): () => void;
-  /** Removes all marbles (the boundary stays). */
+  /** Replaces the fixed things lying on the floor. */
+  setObstacles(obstacles: readonly Obstacle[]): void;
+  /** Removes all marbles (the boundary and obstacles stay). */
   clear(): void;
   destroy(): void;
 }

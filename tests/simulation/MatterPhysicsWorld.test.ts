@@ -39,13 +39,13 @@ describe('MatterPhysicsWorld (headless)', () => {
     expect(Math.abs(end.position.z)).toBeLessThan(0.01);
   });
 
-  it('gives a full-power shot a sensible roll: past the circle, within the courtyard', () => {
+  it('gives a full-power shot a sensible roll: a long way, but within the courtyard', () => {
     const world = makeWorld();
     addStriker(world, TABLE.courtyard.minX + 5, 0);
     world.launchMarble('striker', { x: launchSpeed(1, SHOT), z: 0 });
     const ms = runUntilRest(world);
     const travelled = world.getMarble('striker')!.position.x - (TABLE.courtyard.minX + 5);
-    expect(travelled).toBeGreaterThan(TABLE.circleRadius * 2);
+    expect(travelled).toBeGreaterThan(TABLE.rackRadius * 2);
     expect(travelled).toBeLessThan(TABLE.courtyard.maxX - TABLE.courtyard.minX);
     expect(ms).toBeLessThan(4000);
   });
@@ -131,6 +131,63 @@ describe('MatterPhysicsWorld (headless)', () => {
     expect(world.hasMarble('t')).toBe(false);
     world.clear();
     expect(world.getMarbles()).toHaveLength(0);
+  });
+
+  it('bounces marbles off stones and bricks, which never move', () => {
+    const world = makeWorld();
+    world.setObstacles([
+      { id: 'stone', kind: 'stone', center: { x: 15, z: 0 }, radius: 3 },
+      { id: 'brick', kind: 'brick', center: { x: -15, z: 20 }, width: 4, depth: 10, angle: 0 },
+    ]);
+    addStriker(world, 0, 0);
+    world.addMarble({ id: 'other', position: { x: 0, z: 20 }, ...TARGET_MARBLE });
+    world.launchMarble('striker', { x: 90, z: 0 });
+    world.launchMarble('other', { x: -90, z: 0 });
+    const hits: CollisionEvent[] = [];
+    world.onCollision((e) => hits.push(e));
+    runUntilRest(world);
+    expect(world.getMarble('striker')!.position.x).toBeLessThan(12);
+    expect(world.getMarble('other')!.position.x).toBeGreaterThan(-13);
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    expect(hits.every((e) => e.marbleB === null)).toBe(true);
+
+    world.setObstacles([]); // lifted off the ground again
+    world.placeMarble('striker', { x: 0, z: 0 });
+    world.launchMarble('striker', { x: 90, z: 0 });
+    runUntilRest(world);
+    expect(world.getMarble('striker')!.position.x).toBeGreaterThan(30);
+  });
+
+  it('a bump bends a marble rolling past its side, and a slow one cannot climb it', () => {
+    const roll = (from: { x: number; z: number }, velocity: { x: number; z: number }) => {
+      const world = makeWorld();
+      world.setObstacles([{ id: 'bump', kind: 'bump', center: { x: 15, z: 0 }, radius: 4.5 }]);
+      const hits: CollisionEvent[] = [];
+      world.onCollision((e) => hits.push(e));
+      addTarget(world, 'm', from.x, from.z);
+      world.launchMarble('m', velocity);
+      expect(runUntilRest(world, 20_000)).toBeGreaterThan(0);
+      expect(hits).toHaveLength(0); // marbles roll over bumps; they never bounce off them
+      return world.getMarble('m')!.position;
+    };
+    // Rolling past the bump's upper side pushes it off its straight path.
+    expect(roll({ x: 0, z: 2 }, { x: 90, z: 0 }).z).toBeGreaterThan(3);
+    // Rolling gently straight at the top, it cannot climb over and turns back.
+    expect(roll({ x: 15, z: 10 }, { x: 0, z: -50 }).z).toBeGreaterThan(4.5 * 0.85 - 0.01);
+  });
+
+  it('a marble left on a bump rolls off its side, but rests on its flat top or at its foot', () => {
+    const world = makeWorld();
+    world.setObstacles([{ id: 'bump', kind: 'bump', center: { x: 0, z: 0 }, radius: 4.5 }]);
+    addTarget(world, 'side', 0, -2.5);
+    addTarget(world, 'top', -15, -15);
+    world.placeMarble('top', { x: 0, z: 0.3 });
+    expect(world.isAtRest()).toBe(true);
+    runUntilRest(world, 20_000);
+    for (let i = 0; i < 240; i++) world.advance(1000 / 240); // and stays still afterwards
+    expect(world.isAtRest()).toBe(true);
+    expect(Math.hypot(world.getMarble('side')!.position.x, world.getMarble('side')!.position.z)).toBeGreaterThan(4.5 * 0.85 - 0.01);
+    expect(world.getMarble('top')!.position).toEqual({ x: 0, z: expect.closeTo(0.3, 6) });
   });
 
   it('rejects duplicate ids and unknown marbles', () => {

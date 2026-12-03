@@ -3,7 +3,10 @@
 **Audience:** an AI coding agent (or developer) building **Kanchay 3D**, a Three.js version of
 *Desi Kanchay*, plus the project owner reviewing the plan.
 **Status:** plan only. Nothing here is built yet. Written 2026-12-02 against Desi Kanchay 2D at
-Milestone 5.
+Milestone 5; updated 2026-12-03 for the new rules (pit-only scoring, throwing line, computer
+player, ground obstacles, striker types, and the striker put down beside any marble after
+each player's first shot, or a hand-span away on a bonus shot; one stone and two bumps on the
+default ground; a choice of striker looks).
 
 Kanchay 3D is a **separate game** with its own build, URL and listing. It must play by
 **exactly the same rules and the same physics** as Desi Kanchay 2D, so a shot played in either
@@ -31,10 +34,10 @@ Read this whole document before writing code. Then read, in the 2D repository:
    up. A simulation point `{x, z}` is the Three.js position `(x, radius, z)` for a marble on the
    floor. Do not rescale anywhere else.
 4. **The renderer never decides anything.** Who scored, whose turn it is and where the striker
-   goes are decided only by `Match`, `judgeShot`, `TableKeeper` and `strikerStartAfterRest`.
+   goes are decided only by `Match`, `judgeShot`, `TableKeeper` and the shared match flow (§5).
    The 3D scene only reports what physically happened (`ShotEvidence`) and shows the result.
 5. **Every input becomes a `ShotCommand`** (`origin`, unit `direction` on the ground, `power`
-   0..1). Touch, mouse, keyboard and any future AI player all produce the same command.
+   0..1). Touch, mouse, keyboard and the computer player all produce the same command.
 6. **The UI goes through `GameUiPort`.** The HTML HUD and menus from the 2D game (`src/ui/`) are
    reused. The 3D scene implements `GameControls` and calls `GameUiPort`, exactly like the 2D
    `GameScene`. The 3D scene does not touch the DOM for HUD or menus.
@@ -47,13 +50,16 @@ Read this whole document before writing code. Then read, in the 2D repository:
 
 | Area | 2D location | Engine-free? | Reuse in 3D |
 |---|---|---|---|
-| Rules: turns, scoring, reply shot, sudden death, re-rack | `src/core/Match.ts`, `MatchRules.ts` | Yes | As is |
-| Judging a shot (knockouts, gaddha, fouls) | `src/core/ShotJudge.ts` | Yes | As is |
-| Where the striker is played from | `src/core/strikerStart.ts` | Yes | As is |
+| Rules: turns, scoring, bonus shot, tie-break, re-rack | `src/core/Match.ts`, `MatchRules.ts` | Yes | As is |
+| Judging a shot (gaddha, fouls) | `src/core/ShotJudge.ts` | Yes | As is |
+| Where the striker is played from (line, beside a marble, or a hand-span away on a bonus shot) | `src/core/strikerStart.ts`, `PLACEMENT` in `src/config/gameConfig.ts` | Yes | As is |
+| Striker looks (Classic, Tiger eye, Ocean swirl, Candy stripe, Pearl, Night sky, Emerald) | `src/config/strikerDesigns.ts` | Yes | As is; paint the same patterns into the marble's glass material |
+| Computer player | `src/ai/ShotPlanner.ts`, `strikerSpots.ts`, `src/config/computer.ts` | Yes | As is |
+| Stones, bricks, sticks and bumps; striker types | `src/core/obstacles.ts`, `src/config/grounds.ts`, `strikers.ts` | Yes | As is; draw them as 3D meshes (a bump as a low mound in the floor mesh) |
 | Putting marbles back (foul, re-rack) | `src/core/respot.ts`, `src/simulation/TableKeeper.ts` | Yes | As is |
 | Shot power curve, `ShotCommand` | `src/core/shot.ts`, `src/core/types.ts` | Yes | As is |
 | Table size, marbles, physics tuning, layouts, players | `src/config/` | Yes | As is |
-| Physics contract and the Matter.js implementation | `src/simulation/PhysicsWorld.ts`, `MatterPhysicsWorld.ts`, `holes.ts` | Yes (Matter only) | As is |
+| Physics contract and the Matter.js implementation | `src/simulation/PhysicsWorld.ts`, `MatterPhysicsWorld.ts`, `holes.ts`, `bumps.ts` | Yes (Matter only) | As is |
 | Aim gesture and striker placement logic | `src/input/AimModel.ts`, `StrikerControl.ts` | Yes | As is |
 | HUD, menus, settings, icons | `src/ui/` | Yes (DOM only) | As is, with its own settings key |
 | UI contract | `src/presentation/GameUiPort.ts` | Yes | As is |
@@ -77,11 +83,11 @@ Recommended layout: a single repository using npm workspaces.
 kanchay/                        (monorepo root)
   packages/
     kanchay-core/               shared, engine-free, published as @kanchay/core
-      src/core/  src/config/  src/simulation/  src/input/{AimModel,StrikerControl}.ts
+      src/core/  src/config/  src/ai/  src/simulation/  src/input/{AimModel,StrikerControl}.ts
       src/flow/MatchFlow.ts     the scene flow pulled out of GameScene (see §5)
       src/ui/                   the HTML UI and GameUiPort (DOM only, no engine)
       src/art/                  canvas painters, bowl slots
-      tests/                    every existing core, simulation, input, ui and art test
+      tests/                    every existing core, ai, simulation, input, ui and art test
     portal-sdk/                 later: see §10
   apps/
     desi-kanchay-2d/            the current Phaser game, importing @kanchay/core
@@ -120,9 +126,10 @@ apps/kanchay-3d/src/
     GroundView.ts          courtyard plane (painted texture) with a real bowl cut for the gaddha
     MarbleMesh.ts          one marble: sphere, material, rolling rotation, shadow
     BowlView.ts            marbles resting in the gaddha bowl
+    ObstacleMeshes.ts      stones, bricks, sticks and bumps from the chosen ground
     AimGuide3D.ts          pull band, power ring, direction guide on the floor
-    StrikerGuide3D.ts      lit shooting ring / spot marker
-    Effects3D.ts           dust, chalk puffs, clack flashes (pooled)
+    StrikerGuide3D.ts      lit throwing line, or rings round the marbles the striker may be put beside (two on a bonus shot)
+    Effects3D.ts           dust, soil puffs, clack flashes (pooled)
   input/
     GroundPicker.ts        pointer → ground point {x, z} (raycast), feeds StrikerControl
   camera/
@@ -191,14 +198,15 @@ interface FlowView {            // implemented by the Phaser scene and by Game3D
   dropIntoBowl(id: string, slot: Vec2, order: number): void;
   returnMarble(id: string, to: Vec2, delayMs: number): void;
   collect(id: string): void;
-  scorePopup(at: Vec2, label: string, kind: 'knockout' | 'gaddha' | 'void', delayMs: number): void;
+  scorePopup(at: Vec2, label: string, kind: 'gaddha' | 'void', delayMs: number): void;
   launched(origin: Vec2): void;
 }
 // plus the existing GameUiPort for the HUD and menus
 ```
 
 Move the logic of `GameScene` into `MatchFlow` unchanged: `newMatch`, `beginTurn`, `fireShot`,
-`advancePhase`, `resolveShot`, `rememberStrikerStart`, `showShotResult`, `statusText`,
+`startThinking`, `runComputer`, `advancePhase`, `resolveShot`, `rememberStrikerStart`,
+`showShotResult`, `statusText`,
 `turnHint` and the capture handling. Then make the 2D `GameScene` use it, and check that the
 2D game behaves exactly as before. Only then build the 3D game on it. This guarantees that
 both games run the same flow, including timings, banners, hints and the coach demo.
@@ -235,7 +243,7 @@ Give `CameraMode` the 3D views, with names shown in the HUD camera button:
 | View | Description |
 |---|---|
 | **Top** | Straight down, framed like the 2D Auto view. Lets players compare with 2D. |
-| **Overview** (default) | About 50° pitch from the near side, the whole circle in view. |
+| **Overview** (default) | About 50° pitch from the near side, the throwing line and all marbles in view. |
 | **Behind striker** | Low, behind the striker, looking along the current aim (or towards the gaddha before aiming). The signature 3D view. |
 | **Follow** | During a shot, follows the fastest moving marbles, then returns. |
 
@@ -283,7 +291,7 @@ Rules for every view:
 ## 9. Testing and acceptance
 
 - **Same results as 2D (most important):** a test in the core package runs fixed sequences of
-  `ShotCommand`s for each layout through `MatchFlow` with no rendering, and stores the final
+  `ShotCommand`s for each layout and ground through `MatchFlow` with no rendering, and stores the final
   positions, scores and winner as golden data. The 2D and 3D apps both run it in CI. Any
   difference fails the build.
 - All existing core tests stay green; add tests for every new piece of pure logic, such as
@@ -351,7 +359,7 @@ later.
 ### 10.3 Leaderboards and tournaments that cannot be faked
 
 - **Never trust a score sent by the browser.** Instead, the game sends a `MatchRecord`:
-  - layout, rules version and core package version
+  - layout, ground, striker types, rules version and core package version
   - player ids
   - the ordered list of `ShotCommand`s
 - The server replays the record with the same `@kanchay/core` package in Node, headless (the
@@ -362,10 +370,10 @@ later.
 - Store records so disputed results can be replayed later.
 - Today both games are two players on one device. Leaderboards need solo or online modes,
   for example:
-  - **Score attack:** most points in 12 solo shots.
+  - **Score attack:** most marbles sunk in a fixed number of solo shots.
   - **Trick-shot challenges:** fixed layouts with a target.
-  - **Vs computer:** an AI that produces `ShotCommand`s with human-like aim error, as in the
-    Milestone 3 balance simulation.
+  - **Vs computer:** already in the 2D game (`ShotPlanner`). For ranked play, record the
+    computer's shots in the `MatchRecord` too, because its aiming mistakes are random.
   - **Asynchronous online matches:** each shot is a command, the server replays it, and the
     opponent takes their turn later.
 

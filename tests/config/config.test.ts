@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { STRIKER_MARBLE, TABLE, TARGET_MARBLE, VIEW } from '../../src/config/gameConfig';
+import { gaddhaBowlRadius, TABLE, TARGET_MARBLE, VIEW } from '../../src/config/gameConfig';
+import { GROUND_ORDER, GROUNDS } from '../../src/config/grounds';
 import { LAYOUT_ORDER, LAYOUTS } from '../../src/config/layouts';
+import { STRIKER_ORDER, STRIKERS } from '../../src/config/strikers';
 import { DEFAULT_RULES, validateRules } from '../../src/core/MatchRules';
+import { distanceToObstacle } from '../../src/core/obstacles';
 import { launchSpeed } from '../../src/core/shot';
+import { pointOnLine } from '../../src/core/strikerStart';
 import { distance, length } from '../../src/core/vec2';
+
+const MAX_STRIKER = Math.max(...STRIKER_ORDER.map((id) => STRIKERS[id].radius));
 
 describe('match rules', () => {
   it('defaults match the agreed rules', () => {
     expect(DEFAULT_RULES).toMatchObject({
       targetMarbleCount: 7,
-      sharedShots: 12,
-      knockoutPoints: 1,
-      gaddhaPoints: 3,
-      winningScore: 5,
-      equalTurns: true,
-      extraShotOnScore: false,
-      tieBreak: 'sudden-death',
+      sharedShots: 24,
+      gaddhaPoints: 1,
+      winningScore: 4,
+      equalTurns: false,
+      extraShotOnScore: true,
+      tieBreak: 'closest-striker',
       strikerInGaddhaIsFoul: true,
       foulReturnsMarbles: true,
     });
@@ -27,7 +32,8 @@ describe('match rules', () => {
     expect(validateRules({ ...DEFAULT_RULES, sharedShots: 11 })).not.toEqual([]);
     expect(validateRules({ ...DEFAULT_RULES, winningScore: 2.5 })).not.toEqual([]);
     expect(validateRules({ ...DEFAULT_RULES, gaddhaPoints: -1 })).not.toEqual([]);
-    expect(validateRules({ ...DEFAULT_RULES, gaddhaPoints: 0, knockoutPoints: 0 })).not.toEqual([]);
+    expect(validateRules({ ...DEFAULT_RULES, gaddhaPoints: 0 })).not.toEqual([]);
+    expect(validateRules({ ...DEFAULT_RULES, equalTurns: true })).not.toEqual([]);
   });
 });
 
@@ -39,9 +45,9 @@ describe.each(LAYOUT_ORDER)('layout "%s"', (id) => {
     expect(positions).toHaveLength(DEFAULT_RULES.targetMarbleCount);
   });
 
-  it('keeps every marble fully inside the chalk circle', () => {
+  it('starts every marble near the gaddha', () => {
     for (const p of positions) {
-      expect(length(p) + TARGET_MARBLE.radius).toBeLessThan(TABLE.circleRadius);
+      expect(length(p) + TARGET_MARBLE.radius).toBeLessThan(TABLE.rackRadius);
     }
   });
 
@@ -55,15 +61,39 @@ describe.each(LAYOUT_ORDER)('layout "%s"', (id) => {
 
   it('keeps marbles clear of the gaddha', () => {
     for (const p of positions) {
-      expect(length(p)).toBeGreaterThan(TABLE.gaddhaRadius + TARGET_MARBLE.radius);
+      expect(length(p)).toBeGreaterThan(gaddhaBowlRadius() + TARGET_MARBLE.radius);
     }
   });
 });
 
 describe('table geometry', () => {
-  it('puts the shooting ring outside the circle and inside the courtyard', () => {
-    expect(TABLE.shootingRingRadius - STRIKER_MARBLE.radius).toBeGreaterThan(TABLE.circleRadius);
-    expect(TABLE.shootingRingRadius + STRIKER_MARBLE.radius).toBeLessThan(TABLE.courtyard.maxZ);
+  it('puts the throwing line well beyond the marbles and inside the courtyard', () => {
+    expect(TABLE.throwingLine.z - MAX_STRIKER).toBeGreaterThan(TABLE.rackRadius);
+    expect(TABLE.throwingLine.z + MAX_STRIKER).toBeLessThan(TABLE.courtyard.maxZ);
+    expect(TABLE.throwingLine.minX).toBeGreaterThan(TABLE.courtyard.minX);
+    expect(TABLE.throwingLine.maxX).toBeLessThan(TABLE.courtyard.maxX);
+  });
+});
+
+describe.each(GROUND_ORDER)('ground "%s"', (id) => {
+  const { obstacles } = GROUNDS[id];
+
+  it('keeps obstacles off the marbles, the gaddha and the throwing line', () => {
+    for (const obstacle of obstacles) {
+      for (const layout of LAYOUT_ORDER) {
+        for (const p of LAYOUTS[layout].positions) {
+          expect(distanceToObstacle(p, obstacle)).toBeGreaterThan(TARGET_MARBLE.radius + 1);
+        }
+      }
+      expect(distanceToObstacle(TABLE.gaddhaCenter, obstacle)).toBeGreaterThan(gaddhaBowlRadius() + 4);
+      for (let x = TABLE.throwingLine.minX; x <= TABLE.throwingLine.maxX; x++) {
+        expect(distanceToObstacle(pointOnLine(TABLE.throwingLine, x), obstacle)).toBeGreaterThan(MAX_STRIKER + 1);
+      }
+    }
+  });
+
+  it('gives every obstacle its own id', () => {
+    expect(new Set(obstacles.map((o) => o.id)).size).toBe(obstacles.length);
   });
 });
 

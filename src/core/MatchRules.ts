@@ -7,26 +7,31 @@
 
 /**
  * What happens when a match would end level:
- * - 'sudden-death': play on until someone leads (if the marbles ran out, they are re-racked first)
+ * - 'closest-striker': one more shot each; if neither takes the lead, the striker
+ *   that stopped closest to the gaddha wins
+ * - 'sudden-death': play on until someone leads
  * - 'draw': the match ends as a draw
+ *
+ * Both extra-shot kinds re-rack the marbles first if none are left.
  */
-export type TieBreak = 'sudden-death' | 'draw';
+export type TieBreak = 'closest-striker' | 'sudden-death' | 'draw';
 
 export interface MatchRules {
   /** Number of target marbles placed at the start. */
   readonly targetMarbleCount: number;
-  /** Total shots shared by both players (alternating). */
+  /**
+   * Total turns shared by both players (alternating). A bonus shot earned by
+   * scoring (see extraShotOnScore) does not use one up.
+   */
   readonly sharedShots: number;
-  /** Points for a target marble that comes to rest outside the chalk circle. */
-  readonly knockoutPoints: number;
-  /** Points for a target marble that drops into the gaddha. */
+  /** Points for a target marble that drops into the gaddha: the only way to score. */
   readonly gaddhaPoints: number;
   /** Reaching this score wins the match (see equalTurns). */
   readonly winningScore: number;
   /**
    * If true, a player who reaches the winning score having taken more shots
    * than the opponent does not win yet: the opponent first gets reply shots
-   * until both have shot equally often. Removes the first player's advantage.
+   * until both have shot equally often. Cannot be combined with extraShotOnScore.
    */
   readonly equalTurns: boolean;
   /**
@@ -39,21 +44,21 @@ export interface MatchRules {
   /** If true, a striker falling into the gaddha voids that shot's points. */
   readonly strikerInGaddhaIsFoul: boolean;
   /**
-   * If true, target marbles knocked out or sunk on a foul shot go back into
-   * the circle; otherwise they leave play without scoring.
+   * If true, target marbles sunk on a foul shot go back to their starting
+   * spots; otherwise they leave play without scoring.
    */
   readonly foulReturnsMarbles: boolean;
 }
 
 export const DEFAULT_RULES: MatchRules = Object.freeze({
   targetMarbleCount: 7,
-  sharedShots: 12,
-  knockoutPoints: 1,
-  gaddhaPoints: 3,
-  winningScore: 5,
-  equalTurns: true,
-  extraShotOnScore: false,
-  tieBreak: 'sudden-death',
+  sharedShots: 24,
+  gaddhaPoints: 1,
+  // More than half of the marbles: once reached, the opponent cannot catch up.
+  winningScore: 4,
+  equalTurns: false,
+  extraShotOnScore: true,
+  tieBreak: 'closest-striker',
   strikerInGaddhaIsFoul: true,
   foulReturnsMarbles: true,
 });
@@ -67,17 +72,12 @@ export function validateRules(rules: MatchRules): string[] {
   positiveInt('targetMarbleCount', rules.targetMarbleCount);
   positiveInt('sharedShots', rules.sharedShots);
   positiveInt('winningScore', rules.winningScore);
-  if (!Number.isInteger(rules.knockoutPoints) || rules.knockoutPoints < 0) {
-    errors.push('knockoutPoints must be a non-negative integer');
-  }
-  if (!Number.isInteger(rules.gaddhaPoints) || rules.gaddhaPoints < 0) {
-    errors.push('gaddhaPoints must be a non-negative integer');
-  }
-  if (rules.knockoutPoints + rules.gaddhaPoints === 0) {
-    errors.push('at least one way of scoring must be worth points');
-  }
+  positiveInt('gaddhaPoints', rules.gaddhaPoints);
   if (rules.sharedShots % 2 !== 0) {
-    errors.push('sharedShots must be even so both players get the same number of shots');
+    errors.push('sharedShots must be even so both players get the same number of turns');
+  }
+  if (rules.equalTurns && rules.extraShotOnScore) {
+    errors.push('equalTurns cannot be combined with extraShotOnScore');
   }
   return errors;
 }

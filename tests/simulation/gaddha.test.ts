@@ -84,9 +84,9 @@ describe('gaddha physics (headless)', () => {
     expect(captures).toHaveLength(0);
   });
 
-  it('a medium striker shot from the ring straight at an empty gaddha falls in (a foul risk)', () => {
+  it('a medium striker shot from the line straight at an empty gaddha falls in (a foul risk)', () => {
     const { world, captures } = makeWorld();
-    world.addMarble({ id: 'striker', position: { x: 0, z: TABLE.shootingRingRadius }, ...STRIKER_MARBLE });
+    world.addMarble({ id: 'striker', position: { x: 0, z: TABLE.throwingLine.z }, ...STRIKER_MARBLE });
     world.launchMarble('striker', { x: 0, z: -launchSpeed(0.65, SHOT) });
     runUntilRest(world);
     expect(captures.map((c) => c.marbleId)).toEqual(['striker']);

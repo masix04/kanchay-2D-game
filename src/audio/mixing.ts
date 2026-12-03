@@ -9,7 +9,7 @@ import type { SoundCue } from './SoundPort';
 export const MIN_GAP_MS: Readonly<Partial<Record<SoundCue, number>>> = {
   clack: 18,
   bump: 40,
-  chalk: 60,
+
   ui: 40,
 };
 

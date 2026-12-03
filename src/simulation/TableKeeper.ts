@@ -16,7 +16,7 @@ export interface TableKeeperOptions {
 export interface TableChanges {
   /** Scored marbles taken off the floor (gaddha marbles had already left it). */
   readonly removed: readonly string[];
-  /** Marbles put back into the circle after a foul, with where they went. */
+  /** Marbles put back on the ground after a foul, with where they went. */
   readonly returned: ReadonlyMap<string, Vec2>;
   /** Marbles placed by a re-rack. */
   readonly racked: ReadonlyMap<string, Vec2>;

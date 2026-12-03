@@ -1,8 +1,18 @@
 import Phaser from 'phaser';
-import { PLAYERS, TABLE, VIEW } from '../config/gameConfig';
+import { TABLE, VIEW } from '../config/gameConfig';
+import { STRIKER_DESIGNS, type StrikerDesignId } from '../config/strikerDesigns';
+import type { Obstacle } from '../core/obstacles';
+import type { PlayerProfile } from '../core/types';
 import { paintCanopyShadow, paintFlashRing, paintSoftDot } from './art/atmospherePainter';
 import { paintCourtyard } from './art/courtyardPainter';
-import { paintCaustic, paintMarbleCore, paintMarbleLighting, paintMarbleShadow } from './art/marblePainter';
+import {
+  paintCaustic,
+  paintMarbleCore,
+  paintMarbleLighting,
+  paintMarbleShadow,
+  strikerStyle,
+} from './art/marblePainter';
+import { paintBrick, paintBump, paintStick, paintStone } from './art/obstaclePainter';
 import { cssColor } from './textStyle';
 import { Viewport } from './Viewport';
 
@@ -21,9 +31,12 @@ export const TEX = {
   flash: 'fx-flash',
   /** Rotating core of target marble i. */
   target: (i: number) => `marble-${i % TARGET_STYLES.length}`,
-  /** Rotating core of a player's striker. */
-  striker: (playerId: string) => `striker-${playerId}`,
+  /** Rotating core of a player's striker in one design. */
+  striker: (playerId: string, design: StrikerDesignId) => `striker-${playerId}-${design}`,
 } as const;
+
+/** Caustic colour of each striker texture painted so far. */
+const strikerTints = new Map<string, number>();
 
 /** The screen mapping every scene uses (design resolution ↔ centimetres). */
 export const createViewport = (): Viewport =>
@@ -40,8 +53,18 @@ const TARGET_STYLES = ['#1f9d55', '#2563eb', '#f97316', '#dc2626', '#eab308', '#
 export function causticTint(textureKey: string): number {
   const target = TARGET_STYLES.find((_, i) => TEX.target(i) === textureKey);
   if (target) return Number.parseInt(target.vane.slice(1), 16);
-  const player = PLAYERS.find((p) => TEX.striker(p.id) === textureKey);
-  return player?.color ?? 0xffffff;
+  return strikerTints.get(textureKey) ?? 0xffffff;
+}
+
+/** The core texture of a player's striker in a design, painted the first time it is needed. */
+export function strikerTexture(scene: Phaser.Scene, player: PlayerProfile, design: StrikerDesignId): string {
+  const key = TEX.striker(player.id, design);
+  const style = strikerStyle(design, cssColor(player.color));
+  canvasTexture(scene, key, MARBLE_TEX_SIZE, MARBLE_TEX_SIZE, (ctx) => paintMarbleCore(ctx, MARBLE_TEX_SIZE, style));
+  // Light through the glass takes the glass colour; through pearl, its sheen.
+  const tint = STRIKER_DESIGNS[design].pattern === 'pearl' ? style.vane : style.glass;
+  strikerTints.set(key, Number.parseInt(tint.slice(1), 16));
+  return key;
 }
 
 /**
@@ -55,11 +78,6 @@ export function generateTextures(scene: Phaser.Scene, courtyardScale = 1): void 
       paintMarbleCore(ctx, MARBLE_TEX_SIZE, style),
     );
   });
-  for (const player of PLAYERS) {
-    canvasTexture(scene, TEX.striker(player.id), MARBLE_TEX_SIZE, MARBLE_TEX_SIZE, (ctx) =>
-      paintMarbleCore(ctx, MARBLE_TEX_SIZE, { glass: cssColor(player.color), vane: '#ffffff', vanes: 3, seed: 0.4 }),
-    );
-  }
   canvasTexture(scene, TEX.marbleLight, MARBLE_TEX_SIZE, MARBLE_TEX_SIZE, (ctx) =>
     paintMarbleLighting(ctx, MARBLE_TEX_SIZE),
   );
@@ -73,6 +91,18 @@ export function generateTextures(scene: Phaser.Scene, courtyardScale = 1): void 
     ctx.scale(s, s);
     paintCourtyard(ctx, { viewport: createViewport(), table: TABLE, width: VIEW.designWidth, height: VIEW.designHeight });
   });
+}
+
+const OBSTACLE_PAINTERS = { stone: paintStone, bump: paintBump, brick: paintBrick, stick: paintStick } as const;
+
+/** The texture for one obstacle, painted the first time it is needed, at twice its screen size. */
+export function obstacleTexture(scene: Phaser.Scene, obstacle: Obstacle, width: number, height: number): string {
+  const key = `obstacle-${obstacle.id}`;
+  const seed = [...obstacle.id].reduce((s, c) => s * 31 + c.charCodeAt(0), 7) >>> 0;
+  canvasTexture(scene, key, Math.ceil(width * 2), Math.ceil(height * 2), (ctx, w, h) =>
+    OBSTACLE_PAINTERS[obstacle.kind](ctx, w, h, seed),
+  );
+  return key;
 }
 
 function canvasTexture(

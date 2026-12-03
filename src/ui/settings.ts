@@ -1,4 +1,8 @@
+import { OPPONENT_ORDER, type OpponentId } from '../config/computer';
+import { GROUND_ORDER, type GroundId } from '../config/grounds';
 import { LAYOUT_ORDER, type LayoutId } from '../config/layouts';
+import { STRIKER_DESIGN_ORDER, type StrikerDesignId } from '../config/strikerDesigns';
+import { STRIKER_ORDER, type StrikerTypeId } from '../config/strikers';
 import { CAMERA_MODES, type CameraMode } from '../presentation/framing';
 
 /**
@@ -8,6 +12,11 @@ import { CAMERA_MODES, type CameraMode } from '../presentation/framing';
 export interface Settings {
   readonly names: readonly [string, string];
   readonly layoutId: LayoutId;
+  readonly groundId: GroundId;
+  readonly opponent: OpponentId;
+  readonly strikers: readonly [StrikerTypeId, StrikerTypeId];
+  /** How each player's striker looks. */
+  readonly designs: readonly [StrikerDesignId, StrikerDesignId];
   readonly cameraMode: CameraMode;
   /** True once this device has seen the first-shot demo and taken a shot. */
   readonly coachSeen: boolean;
@@ -18,7 +27,14 @@ export interface Settings {
   readonly vibration: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { names: ['Shan', 'Asfand'], layoutId: 'classic', cameraMode: 'auto',
+export const DEFAULT_SETTINGS: Settings = {
+  names: ['Shan', 'Asfand'],
+  layoutId: 'classic',
+  groundId: 'stones',
+  opponent: 'friend',
+  strikers: ['allround', 'allround'],
+  designs: ['classic', 'classic'],
+  cameraMode: 'auto',
   coachSeen: false,
   soundOn: true,
   volume: 0.8,
@@ -49,27 +65,26 @@ export function normalizeNames(raw: readonly unknown[]): readonly [string, strin
 }
 
 export function normalizeSettings(raw: unknown): Settings {
-  const value = (raw ?? {}) as { names?: unknown; layoutId?: unknown; cameraMode?: unknown;
-    coachSeen?: unknown;
-    soundOn?: unknown;
-    volume?: unknown;
-    vibration?: unknown;
-  };
+  const value = (raw ?? {}) as Partial<Record<keyof Settings, unknown>>;
   const names = Array.isArray(value.names) ? normalizeNames(value.names) : DEFAULT_SETTINGS.names;
-  const layoutId = LAYOUT_ORDER.includes(value.layoutId as LayoutId)
-    ? (value.layoutId as LayoutId)
-    : DEFAULT_SETTINGS.layoutId;
-  const cameraMode = CAMERA_MODES.includes(value.cameraMode as CameraMode)
-    ? (value.cameraMode as CameraMode)
-    : DEFAULT_SETTINGS.cameraMode;
+  const oneOf = <T>(allowed: readonly T[], given: unknown, fallback: T): T =>
+    allowed.includes(given as T) ? (given as T) : fallback;
+  const strikers = Array.isArray(value.strikers) ? value.strikers : [];
+  const striker = (i: 0 | 1) => oneOf(STRIKER_ORDER, strikers[i], DEFAULT_SETTINGS.strikers[i]);
+  const designs = Array.isArray(value.designs) ? value.designs : [];
+  const design = (i: 0 | 1) => oneOf(STRIKER_DESIGN_ORDER, designs[i], DEFAULT_SETTINGS.designs[i]);
   const volume =
     typeof value.volume === 'number' && Number.isFinite(value.volume)
       ? Math.min(1, Math.max(0, value.volume))
       : DEFAULT_SETTINGS.volume;
   return {
     names,
-    layoutId,
-    cameraMode,
+    layoutId: oneOf(LAYOUT_ORDER, value.layoutId, DEFAULT_SETTINGS.layoutId),
+    groundId: oneOf(GROUND_ORDER, value.groundId, DEFAULT_SETTINGS.groundId),
+    opponent: oneOf(OPPONENT_ORDER, value.opponent, DEFAULT_SETTINGS.opponent),
+    strikers: [striker(0), striker(1)],
+    designs: [design(0), design(1)],
+    cameraMode: oneOf(CAMERA_MODES, value.cameraMode, DEFAULT_SETTINGS.cameraMode),
     coachSeen: value.coachSeen === true,
     soundOn: value.soundOn !== false,
     volume,

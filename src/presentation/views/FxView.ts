@@ -7,14 +7,14 @@ const FX_DEPTH = 3.5;
 
 /**
  * Small, cheap effects that make contact feel physical: dust kicked up by
- * rolling and hits, chalk dust where a marble crosses the line, a puff of soil
- * at the gaddha and a bright flash when glass clacks on glass. Particle
+ * rolling and hits, a puff of soil at the gaddha and a bright flash when glass
+ * clacks on glass. Particle
  * emitters are created once and reused, so effects never allocate per frame.
  */
 export class FxView {
   private readonly dust: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly trail: Phaser.GameObjects.Particles.ParticleEmitter;
-  private readonly chalk: Phaser.GameObjects.Particles.ParticleEmitter;
+
   private readonly soil: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly reducedMotion = prefersReducedMotion();
 
@@ -40,11 +40,7 @@ export class FxView {
       scale: { start: 0.22, end: 0.5 },
       alpha: { start: 0.28, end: 0 },
     });
-    this.chalk = puff([0xffffff, 0xf7f2e6], {
-      speed: { min: 18, max: 60 },
-      scale: { start: 0.18, end: 0.55 },
-      alpha: { start: 0.75, end: 0 },
-    });
+
     this.soil = puff([0x6b4a2b, 0x8a6338, 0xb48a5c], {
       speed: { min: 20, max: 70 },
       scale: { start: 0.25, end: 0.6 },
@@ -74,7 +70,7 @@ export class FxView {
     if (s > 0.8) this.shake(0.0025);
   }
 
-  /** A marble bumping the soil ridge. */
+  /** A marble bumping the soil ridge, a stone or a brick. */
   ridgeBump(at: ScreenPoint, strength: number): void {
     this.dust.explode(Math.round(3 + 8 * Phaser.Math.Clamp(strength, 0, 1)), at.x, at.y);
   }
@@ -89,10 +85,6 @@ export class FxView {
     this.dust.explode(6, at.x, at.y);
   }
 
-  /** Chalk dust where a marble rolls across the chalk circle. */
-  chalkPuff(at: ScreenPoint): void {
-    this.chalk.explode(9, at.x, at.y);
-  }
 
   /** Soil flicked up as a marble drops into the gaddha. */
   gaddhaPuff(at: ScreenPoint): void {

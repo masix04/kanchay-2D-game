@@ -1,26 +1,40 @@
 import Phaser from 'phaser';
+import { ShotPlanner, type PlannedShot } from '../../ai/ShotPlanner';
+import { spotsBesideMarbles } from '../../ai/strikerSpots';
+import { COMPUTER_NAME, COMPUTER_SKILLS, type ComputerLevel } from '../../config/computer';
 import {
   AIM,
   gaddhaHole,
+  handSpanPlacement,
+  nearPlacement,
   PHYSICS,
   PLACEMENT,
   PLAYERS,
   respotArea,
   SHOT,
-  STRIKER_MARBLE,
+  strikerArea,
   TABLE,
   TARGET_MARBLE,
   VIEW,
 } from '../../config/gameConfig';
+import { GROUNDS } from '../../config/grounds';
 import { LAYOUTS } from '../../config/layouts';
-import { angleAround, type Circle } from '../../core/geometry';
+import { STRIKERS, type StrikerType } from '../../config/strikers';
 import { Match, type MatchResult, type ShotReport } from '../../core/Match';
 import { DEFAULT_RULES } from '../../core/MatchRules';
+import type { Obstacle } from '../../core/obstacles';
+import { findFreeSpot } from '../../core/respot';
 import { judgeShot } from '../../core/ShotJudge';
-import { launchVelocity } from '../../core/shot';
-import { strikerStartAfterRest, type StrikerStart } from '../../core/strikerStart';
+import { launchVelocity, type ShotTuning } from '../../core/shot';
+import {
+  aroundMarble,
+  besideNextMarble,
+  placeNearMarble,
+  pointOnLine,
+  type NearPlacement,
+} from '../../core/strikerStart';
 import type { PlayerId, PlayerProfile, ShotCommand } from '../../core/types';
-import { add, distance, type Vec2 } from '../../core/vec2';
+import { add, distance, scale, sub, type Vec2 } from '../../core/vec2';
 import type { AimResult } from '../../input/AimModel';
 import { PointerInput } from '../../input/PointerInput';
 import { StrikerControl } from '../../input/StrikerControl';
@@ -41,16 +55,17 @@ import {
 } from '../framing';
 import { prefersReducedMotion } from '../motion';
 import type { GameControls, GameUiPort, HintItem, MatchSetup, StatusText } from '../GameUiPort';
-import { createViewport, TEX } from '../textures';
+import { createViewport, strikerTexture, TEX } from '../textures';
 import type { Viewport } from '../Viewport';
 import { AimGuideView } from '../views/AimGuideView';
 import { popText } from '../views/effects';
 import { EnvironmentView } from '../views/EnvironmentView';
 import { FxView } from '../views/FxView';
 import { rollingLevel } from '../../audio/mixing';
-import { SILENT, type SoundCue, type SoundPort } from '../../audio/SoundPort';
+import { SILENT, type SoundPort } from '../../audio/SoundPort';
 import { CoachView } from '../views/CoachView';
 import { BOWL_MARBLE_SCALE, MarbleView } from '../views/MarbleView';
+import { ObstacleView } from '../views/ObstacleView';
 import { StrikerGuideView } from '../views/StrikerGuideView';
 
 const STRIKER_ID = 'striker';
@@ -80,6 +95,22 @@ const CAMERA = {
   marbleMargin: 4,
 } as const;
 
+/** How the computer takes its turn. */
+const COMPUTER = {
+  /** Time spent working out a shot per frame (ms), so the screen stays smooth. */
+  frameBudgetMs: 10,
+  /** It never shoots sooner than this after its turn starts, so people can follow. */
+  minThinkMs: 700,
+  /** How long it takes to draw back, and how long it holds before letting go. */
+  drawMs: 650,
+  holdMs: 250,
+  /** Places along the throwing line it considers. */
+  lineSpots: [-20, -10, 0, 10, 20],
+} as const;
+
+/** The part of the ground the automatic view always shows: the marbles' start and the throwing line (cm). */
+const PLAY_AREA = { halfWidth: 33, farZ: -24, nearZ: TABLE.throwingLine.z + 1, margin: 3 } as const;
+
 /** Marbles in the gaddha bowl lie this far apart (cm), see bowlSlot(). */
 const BOWL_SPACING = TARGET_MARBLE.radius * 2 * BOWL_MARBLE_SCALE * 0.94;
 
@@ -95,11 +126,8 @@ const FX = {
   trailSpacing: 1.6,
 } as const;
 
-const CHALK_CIRCLE: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.circleRadius };
-const SHOOTING_RING: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.shootingRingRadius };
-
 /**
- * - ready:     the active player may slide the striker and aim
+ * - ready:     the active player may slide the striker and aim (or the computer is thinking)
  * - rolling:   marbles are moving
  * - settling:  everything stopped; short pause before judging
  * - resolving: scores shown; next turn starts when the timer ends
@@ -107,8 +135,16 @@ const SHOOTING_RING: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.shooti
  */
 type ScenePhase = 'ready' | 'rolling' | 'settling' | 'resolving' | 'over';
 
+/** The computer's turn: first it thinks, then it draws the striker back and lets go. */
+interface ComputerTurn {
+  readonly planner: ShotPlanner;
+  shot: PlannedShot | null;
+  thinkMs: number;
+  aimMs: number;
+}
+
 /**
- * A full two-player match on one device. The rules live in core/Match, the
+ * A full match on one device, against a friend or the computer. The rules live in core/Match, the
  * HUD and menus behind GameUiPort; this scene connects input, physics, the
  * rules and the views, and frames the camera for the player's screen.
  */
@@ -121,11 +157,19 @@ export class GameScene extends Phaser.Scene implements GameControls {
   private fx!: FxView;
   private pointerInput!: PointerInput;
   private readonly views = new Map<string, MarbleView>();
-  /** Per-marble effect bookkeeping: distance rolled since the last trail puff, and inside/outside the chalk. */
+  /** Per-marble effect bookkeeping: distance rolled since the last trail puff. */
   private readonly trailDistance = new Map<string, number>();
-  private readonly insideChalk = new Map<string, boolean>();
+  private obstacleView!: ObstacleView;
+  private computer: ComputerTurn | null = null;
 
-  private setup: MatchSetup = { names: [PLAYERS[0].name, PLAYERS[1].name], layoutId: 'classic' };
+  private setup: MatchSetup = {
+    names: [PLAYERS[0].name, PLAYERS[1].name],
+    layoutId: 'classic',
+    groundId: 'stones',
+    opponent: 'friend',
+    strikers: ['allround', 'allround'],
+    designs: ['classic', 'classic'],
+  };
   private players: readonly PlayerProfile[] = PLAYERS;
   private match!: Match;
   private table!: TableKeeper;
@@ -135,12 +179,16 @@ export class GameScene extends Phaser.Scene implements GameControls {
   private phaseTimerMs = 0;
   /** Marbles that fell into the gaddha during the current shot. */
   private gaddhaDrops: string[] = [];
-  /** Where each player shoots from next: free on the ring, or where their striker stopped. */
-  private readonly strikerStarts = new Map<PlayerId, StrikerStart>();
+  /**
+   * Players who have shot since the match started (or the marbles were
+   * re-racked): they put their striker down beside a marble; the others
+   * shoot from the throwing line.
+   */
+  private readonly hasShot = new Set<PlayerId>();
+  /** Where each player's striker last stopped: their next turn starts beside the marble nearest to it. */
+  private readonly lastRest = new Map<PlayerId, Vec2>();
   /** Where the current shot was fired from. */
   private shotOrigin: Vec2 = TABLE.gaddhaCenter;
-  /** The waiting player's striker, shown faded where they will shoot from. */
-  private parkedStriker!: MarbleView;
   /** Marbles lying in the gaddha bowl, by slot (null = free slot). */
   private bowlSlots: (string | null)[] = [];
   /** Views of target marbles that ended in the bowl and stay there until a re-rack. */
@@ -169,17 +217,29 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.world = new MatterPhysicsWorld({ bounds: TABLE.courtyard, tuning: PHYSICS, holes: [gaddhaHole()] });
     this.control = new StrikerControl(
       AIM,
-      { ring: SHOOTING_RING, bandWidth: PLACEMENT.bandWidth, keyStep: PLACEMENT.keyStep },
-      PLACEMENT.startAngle,
+      {
+        line: TABLE.throwingLine,
+        bandWidth: PLACEMENT.bandWidth,
+        keyStep: PLACEMENT.keyStep,
+        clear: (point) => this.clearSpot(point, this.activePlayer.id),
+        near: {
+          snap: (point) => placeNearMarble(point, this.nearRule()),
+          grabs: (point, striker) => this.pressesMarble(point, striker),
+          step: (from, how, steps) =>
+            how === 'around'
+              ? aroundMarble(from, steps, PLACEMENT.keyStep, this.nearRule())
+              : besideNextMarble(from, steps, this.nearRule()),
+        },
+      },
+      PLACEMENT.startX,
     );
 
     this.cameras.main.setBackgroundColor(OUTER_GROUND);
     new EnvironmentView(this);
+    this.obstacleView = new ObstacleView(this, this.viewport);
     this.fx = new FxView(this);
-    this.strikerGuide = new StrikerGuideView(this, this.viewport, SHOOTING_RING, STRIKER_MARBLE.radius);
-    this.aimView = new AimGuideView(this, this.viewport, STRIKER_MARBLE.radius);
-    this.parkedStriker = new MarbleView(this, this.viewport, TEX.striker(PLAYERS[0].id), STRIKER_MARBLE.radius);
-    this.parkedStriker.hide();
+    this.strikerGuide = new StrikerGuideView(this, this.viewport, TABLE.throwingLine);
+    this.aimView = new AimGuideView(this, this.viewport);
     this.coach = new CoachView(this, this.viewport);
     this.pointerInput = new PointerInput(this, this.viewport, {
       down: (p) => this.onPointerDown(p),
@@ -214,24 +274,30 @@ export class GameScene extends Phaser.Scene implements GameControls {
       this.rollingEffects(snapshot, dtSec);
     }
     this.advancePhase(deltaMs);
+    if (this.phase === 'ready') this.runComputer(deltaMs);
     const moving = this.phase === 'rolling' || this.phase === 'settling';
     this.sfx.setRolling(moving ? rollingLevel(this.world.getMarbles().map((m) => m.speed)) : 0);
     this.updateCamera(deltaMs, false);
 
-    this.aimView.render(this.control.aim);
-    const showCoach = this.coachEnabled && this.phase === 'ready' && this.control.mode === 'idle';
+    const radius = this.strikerType(this.activePlayer.id).radius;
+    this.aimView.render(this.control.aim, radius);
+    const showCoach =
+      this.coachEnabled && this.phase === 'ready' && this.control.mode === 'idle' && !this.isComputerTurn;
     this.coach.render(
       showCoach ? { striker: this.control.strikerPosition, target: TABLE.gaddhaCenter } : null,
       time,
     );
+    const placement = this.control.placementKind;
     this.strikerGuide.render(
       {
         visible: this.phase === 'ready' && this.control.mode !== 'aiming',
         position: this.control.strikerPosition,
-        canSlide: this.control.canPlace,
-        angle: this.control.angle,
+        radius,
+        placement,
         color: this.activePlayer.color,
         sliding: this.control.mode === 'placing',
+        marbles: placement === 'near' ? this.targetMarbles().map((m) => m.position) : [],
+        ...this.placementZone(radius),
       },
       time,
     );
@@ -241,7 +307,8 @@ export class GameScene extends Phaser.Scene implements GameControls {
 
   startMatch(setup: MatchSetup): void {
     this.setup = setup;
-    this.players = PLAYERS.map((p, i) => ({ ...p, name: setup.names[i] }));
+    const computer = setup.opponent !== 'friend';
+    this.players = PLAYERS.map((p, i) => ({ ...p, name: computer && i === 1 ? COMPUTER_NAME : setup.names[i] }));
     this.firstShooter = 0;
     this.newMatch();
   }
@@ -317,8 +384,12 @@ export class GameScene extends Phaser.Scene implements GameControls {
     const vp = this.viewport;
     const insets = this.ui.reservedInsets();
     const marbleDiameter = vp.px(TARGET_MARBLE.radius * 2);
-    const ring = rectAround(vp.toScreen(TABLE.gaddhaCenter), vp.px(TABLE.shootingRingRadius + STRIKER_MARBLE.radius + 2.5));
-    const fit = (playArea: typeof ring) =>
+    const corner = vp.px(PLAY_AREA.margin);
+    const base = unionRect(
+      rectAround(vp.toScreen({ x: -PLAY_AREA.halfWidth, z: PLAY_AREA.farZ }), corner),
+      rectAround(vp.toScreen({ x: PLAY_AREA.halfWidth, z: PLAY_AREA.nearZ }), corner),
+    );
+    const fit = (playArea: typeof base) =>
       computeFraming({ screen, design, playArea, insets, marbleDiameter, minMarbleCss: MIN_MARBLE_CSS_PX });
 
     if (this.cameraMode === 'close') {
@@ -327,21 +398,20 @@ export class GameScene extends Phaser.Scene implements GameControls {
         screen,
         design,
         insets,
-        baseZoom: fit(ring).zoom,
+        baseZoom: fit(base).zoom,
         factor: CAMERA.closeFactor,
         maxZoom: CAMERA.maxMarbleCss / marbleDiameter,
         focus: this.cameraFocus,
       });
     }
 
-    // Auto: the play area, grown to take in the striker wherever it lies and any
-    // marble rolling out of it, so nothing important leaves the screen.
-    let area = ring;
-    const margin = vp.px(STRIKER_MARBLE.radius + CAMERA.marbleMargin);
+    // Auto: the play area, grown to take in every marble and the striker wherever
+    // they lie, so nothing important leaves the screen.
+    let area = base;
+    const margin = vp.px(TARGET_MARBLE.radius + CAMERA.marbleMargin);
+    for (const m of this.world.getMarbles()) area = unionRect(area, rectAround(vp.toScreen(m.position), margin));
     if (this.phase === 'ready') {
       area = unionRect(area, rectAround(vp.toScreen(this.control.strikerPosition), margin));
-    } else if (this.phase === 'rolling' || this.phase === 'settling') {
-      for (const m of this.world.getMarbles()) area = unionRect(area, rectAround(vp.toScreen(m.position), margin));
     }
     return fit(area);
   }
@@ -372,17 +442,21 @@ export class GameScene extends Phaser.Scene implements GameControls {
 
   private newMatch(): void {
     this.control.cancel();
+    this.computer = null;
     this.world.clear();
     for (const view of this.views.values()) view.destroy();
     this.views.clear();
     for (const view of this.bowlViews.values()) view.destroy();
     this.bowlViews.clear();
     this.bowlSlots = [];
-    this.parkedStriker.hide();
     this.trailDistance.clear();
-    this.insideChalk.clear();
-    this.strikerStarts.clear();
+    this.hasShot.clear();
+    this.lastRest.clear();
     this.gaddhaDrops = [];
+
+    const obstacles = this.obstacles;
+    this.world.setObstacles(obstacles);
+    this.obstacleView.show(obstacles);
 
     const homes = new Map(
       LAYOUTS[this.setup.layoutId].positions.map(
@@ -392,9 +466,9 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.table = new TableKeeper(this.world, {
       strikerId: STRIKER_ID,
       target: TARGET_MARBLE,
-      striker: STRIKER_MARBLE,
+      striker: { radius: Math.max(...this.players.map((p) => this.strikerType(p.id).radius)) },
       homes,
-      respotArea: respotArea(),
+      respotArea: respotArea(obstacles),
     });
     // Alternate break: the first shooter swaps every finished match, which evens out
     // the small edge of always facing the fuller table first.
@@ -412,35 +486,35 @@ export class GameScene extends Phaser.Scene implements GameControls {
   /** Puts the active player's striker where they shoot from and hands them control. */
   private beginTurn(): void {
     const player = this.activePlayer;
-    this.control.setStart(this.strikerStarts.get(player.id) ?? { kind: 'ring', angle: PLACEMENT.startAngle });
-    const position = this.control.strikerPosition;
+    const type = this.strikerType(player.id);
+    // The last striker leaves the floor; each player's has its own size and weight.
+    this.world.removeMarble(STRIKER_ID);
+    this.views.get(STRIKER_ID)?.destroy();
     this.leaveBowl(STRIKER_ID);
 
-    // The other player's striker waits, faded, where they will shoot from next.
-    const waiting = this.opponentOf(player.id);
-    const waitingStart = this.strikerStarts.get(waiting.id);
-    if (waitingStart?.kind === 'spot') this.parkedStriker.showParked(waitingStart.position, TEX.striker(waiting.id));
-    else this.parkedStriker.hide();
-
-    if (this.world.hasMarble(STRIKER_ID)) {
-      this.world.placeMarble(STRIKER_ID, position);
+    // Each player's first shot, and the tie-break shots, are from the line. After that the
+    // player picks the striker up and puts it down beside a marble, starting by the
+    // marble nearest to where it stopped.
+    if (this.hasShot.has(player.id) && !this.match.isSuddenDeath) {
+      this.control.setStart({ kind: 'near', position: this.lastRest.get(player.id) ?? this.shotOrigin });
     } else {
-      this.world.addMarble({ id: STRIKER_ID, position, ...STRIKER_MARBLE });
+      this.control.setStart({ kind: 'line', x: PLACEMENT.startX });
     }
-    let striker = this.views.get(STRIKER_ID);
-    if (!striker) {
-      striker = new MarbleView(this, this.viewport, TEX.striker(player.id), STRIKER_MARBLE.radius);
-      this.views.set(STRIKER_ID, striker);
-    }
-    striker.reset();
-    striker.setTexture(TEX.striker(player.id));
+    const position = this.control.strikerPosition;
+
+    this.world.addMarble({ id: STRIKER_ID, position, radius: type.radius, mass: type.mass });
+    const design = this.setup.designs[PLAYERS.findIndex((p) => p.id === player.id)] ?? 'classic';
+    const striker = new MarbleView(this, this.viewport, strikerTexture(this, player, design), type.radius);
     striker.setPosition(position);
+    this.views.set(STRIKER_ID, striker);
 
     this.phase = 'ready';
+    this.computer = this.isComputerTurn ? this.startThinking() : null;
     // Hot-seat play: make the hand-over obvious so the right person picks up the device.
     let banner = `${player.name}'s turn`;
-    if (this.match.isReplyShot) banner = `${player.name}'s reply shot`;
-    else if (this.match.isSuddenDeath) banner = `Sudden death · ${player.name}`;
+    if (this.match.isBonusShot) banner = `${player.name} shoots again`;
+    else if (this.match.isReplyShot) banner = `${player.name}'s reply shot`;
+    else if (this.match.isSuddenDeath) banner = `Last shot · ${player.name}`;
     this.ui.showBanner(banner, player.color, this.match.isReplyShot ? 900 : 450);
     this.ui.setActive(player.id);
     this.sfx.play('turn', { delay: 0.05 });
@@ -450,18 +524,123 @@ export class GameScene extends Phaser.Scene implements GameControls {
 
   /** What the player can do this turn, as icon + short text pairs. */
   private turnHint(player: PlayerProfile): HintItem[] {
+    if (this.isComputerTurn) return [{ icon: 'star', text: `${player.name} is thinking…` }];
     const items: HintItem[] = [];
+    if (this.match.isBonusShot) {
+      items.push({ icon: 'star', text: 'You scored — shoot again, from a hand-span away!' });
+    }
+    if (this.match.isSuddenDeath) items.push({ icon: 'star', text: 'Sink one, or stop closest to the gaddha!' });
     if (this.match.isReplyShot) {
       const leader = this.opponentOf(player.id).name;
       items.push({ icon: 'star', text: `${leader} reached ${this.match.rules.winningScore} — one shot to catch up!` });
     }
     items.push({ icon: 'pull', text: isCoarsePointer() ? 'Drag back, let go' : 'Drag back, release' });
-    if (this.control.canPlace) {
-      items.push({ icon: 'slide', text: 'Slide on the ring to move', keys: ['←', '→'] });
+    if (this.control.placementKind === 'line') {
+      items.push({ icon: 'slide', text: 'Slide on the line to move', keys: ['←', '→'] });
     } else {
-      items.push({ icon: 'spot', text: 'Shoot from where it stopped' });
+      const press = isCoarsePointer() ? 'Touch' : 'Click';
+      const text = this.match.isBonusShot
+        ? `${press} a marble and drag to place it`
+        : `${press} a marble to move beside it`;
+      items.push({ icon: 'spot', text, keys: ['←', '→', '↑', '↓'] });
     }
     return items;
+  }
+
+  /** The target marbles lying on the floor. */
+  private targetMarbles(): { position: Vec2; radius: number }[] {
+    return this.world
+      .getMarbles()
+      .filter((m) => m.id !== STRIKER_ID)
+      .map((m) => ({ position: m.position, radius: TARGET_MARBLE.radius }));
+  }
+
+  /** The nearest place on the line to `point` where this player's striker can be put down. */
+  private clearSpot(point: Vec2, playerId: PlayerId): Vec2 {
+    return findFreeSpot(point, this.strikerType(playerId).radius, this.targetMarbles(), strikerArea(this.obstacles));
+  }
+
+  /** The band round each marble (cm from its centre) the guide marks for putting the striker down. */
+  private placementZone(strikerRadius: number): { zoneInner: number; zoneRadius: number } {
+    const touching = TARGET_MARBLE.radius + strikerRadius;
+    if (!this.match.isBonusShot) return { zoneInner: 0, zoneRadius: touching + PLACEMENT.nearReach };
+    return {
+      zoneInner: touching + PLACEMENT.handSpan,
+      zoneRadius: touching + PLACEMENT.handSpan + PLACEMENT.handBand,
+    };
+  }
+
+  /** Where the active player may put their striker down: beside a marble, or a hand-span away on a bonus shot. */
+  private nearRule(): NearPlacement {
+    const rule = this.match.isBonusShot ? handSpanPlacement : nearPlacement;
+    return rule(this.strikerType(this.activePlayer.id).radius, this.targetMarbles(), this.obstacles);
+  }
+
+  /** True when a press is on or right beside a marble, and nearer to it than to the striker. */
+  private pressesMarble(point: Vec2, striker: Vec2): boolean {
+    const toStriker = distance(point, striker);
+    return this.targetMarbles().some((m) => {
+      const d = distance(point, m.position);
+      return d <= m.radius + PLACEMENT.marbleGrab && d < toStriker;
+    });
+  }
+
+  private startThinking(): ComputerTurn {
+    const player = this.activePlayer;
+    const type = this.strikerType(player.id);
+    const obstacles = this.obstacles;
+    let origins: Vec2[] = [this.control.strikerPosition];
+    if (this.control.placementKind === 'near') {
+      const spots = spotsBesideMarbles(this.nearRule(), TABLE.gaddhaCenter);
+      if (spots.length > 0) origins = spots;
+    } else {
+      const free = COMPUTER.lineSpots
+        .map((x) => pointOnLine(TABLE.throwingLine, x))
+        .filter((point) => this.clearSpot(point, player.id) === point);
+      if (free.length > 0) origins = free;
+    }
+    const planner = new ShotPlanner({
+      targets: this.world
+        .getMarbles()
+        .filter((m) => m.id !== STRIKER_ID)
+        .map((m) => ({ id: m.id, position: m.position, ...TARGET_MARBLE })),
+      striker: { id: STRIKER_ID, radius: type.radius, mass: type.mass },
+      origins,
+      gaddha: TABLE.gaddhaCenter,
+      tuning: this.shotTuning(player.id),
+      skill: COMPUTER_SKILLS[this.setup.opponent as ComputerLevel],
+      goal: this.match.isSuddenDeath ? 'closest-striker' : 'score',
+      createWorld: () =>
+        new MatterPhysicsWorld({ bounds: TABLE.courtyard, tuning: PHYSICS, holes: [gaddhaHole()], obstacles }),
+    });
+    return { planner, shot: null, thinkMs: 0, aimMs: 0 };
+  }
+
+  /** Moves the computer's turn along: think a little each frame, then draw back and shoot. */
+  private runComputer(deltaMs: number): void {
+    const turn = this.computer;
+    if (!turn) return;
+    turn.thinkMs += deltaMs;
+    turn.shot ??= turn.planner.step(COMPUTER.frameBudgetMs);
+    const shot = turn.shot;
+    if (!shot || turn.thinkMs < COMPUTER.minThinkMs) return;
+
+    if (turn.aimMs === 0) {
+      this.control.placeAt(shot.origin);
+      this.placeStriker();
+    }
+    turn.aimMs += deltaMs;
+    // Drawn through the same controls a person uses, so its pull is on show.
+    const anchor = this.control.strikerPosition;
+    if (this.control.mode === 'idle') this.control.press(anchor);
+    const t = Math.min(1, turn.aimMs / COMPUTER.drawMs);
+    const pull = t * t * (3 - 2 * t) * shot.power * AIM.maxPullDistance;
+    this.control.move(sub(anchor, scale(shot.direction, pull)));
+    if (turn.aimMs >= COMPUTER.drawMs + COMPUTER.holdMs) {
+      this.control.release();
+      this.computer = null;
+      this.fireShot(shot);
+    }
   }
 
   private fireShot(aim: AimResult): void {
@@ -472,15 +651,14 @@ export class GameScene extends Phaser.Scene implements GameControls {
       power: aim.power,
     };
     this.shotOrigin = shot.origin;
-    this.parkedStriker.hide();
     this.match.startShot();
     this.gaddhaDrops = [];
-    this.world.launchMarble(shot.marbleId, launchVelocity(shot, SHOT));
+    this.world.launchMarble(shot.marbleId, launchVelocity(shot, this.shotTuning(this.activePlayer.id)));
     this.fx.launch(this.viewport.toScreen(shot.origin));
     this.sfx.play('launch', { strength: aim.power });
     this.phase = 'rolling';
     this.ui.setHint([]);
-    if (this.coachEnabled) {
+    if (this.coachEnabled && !this.isComputerTurn) {
       this.coachEnabled = false;
       this.ui.coachDone();
     }
@@ -514,17 +692,19 @@ export class GameScene extends Phaser.Scene implements GameControls {
   }
 
   private resolveShot(): void {
-    const resting = this.world.getMarbles().map(({ id, position }) => ({ id, position }));
+    const rest = this.world.getMarble(STRIKER_ID)?.position ?? null;
     const outcome = judgeShot(
-      { strikerId: STRIKER_ID, gaddhaDrops: this.gaddhaDrops, resting },
-      CHALK_CIRCLE,
+      {
+        strikerId: STRIKER_ID,
+        gaddhaDrops: this.gaddhaDrops,
+        strikerToGaddha: rest ? distance(rest, TABLE.gaddhaCenter) : null,
+      },
       this.match.targetsInPlay,
     );
     const report = this.match.endShot(outcome);
-    const strikerRest = resting.find((m) => m.id === STRIKER_ID)?.position ?? null;
-    this.rememberStrikerStart(report, strikerRest);
+    this.rememberStrikerStart(report, rest);
     const changes = this.table.applyReport(report);
-    this.showShotResult(report, changes, new Map(resting.map((m) => [m.id, m.position])));
+    this.showShotResult(report, changes);
 
     this.ui.setScores(report.scores, true);
     this.ui.setStatus(this.statusText());
@@ -535,51 +715,41 @@ export class GameScene extends Phaser.Scene implements GameControls {
   }
 
   /**
-   * The shooter plays their next shot from where their striker stopped (see
-   * strikerStartAfterRest). After a foul it goes back on the ring, free to
-   * place, at the angle it was shot from; a re-rack puts both strikers back on
-   * the ring.
+   * After their first shot a player puts the striker down beside a marble each
+   * turn. A re-rack or the start of the tie-break sends both players back to the
+   * throwing line, so neither has a head start.
    */
   private rememberStrikerStart(report: ShotReport, strikerRest: Vec2 | null): void {
-    if (report.reracked) {
-      this.strikerStarts.clear();
+    if (report.reracked || report.suddenDeathStarted) {
+      this.hasShot.clear();
+      this.lastRest.clear();
       return;
     }
-    const start: StrikerStart =
-      strikerRest && !report.foul
-        ? strikerStartAfterRest(strikerRest, SHOOTING_RING)
-        : { kind: 'ring', angle: angleAround(SHOOTING_RING.center, this.shotOrigin) };
-    this.strikerStarts.set(report.playerId, start);
+    this.hasShot.add(report.playerId);
+    if (strikerRest) this.lastRest.set(report.playerId, strikerRest);
   }
 
-  private showShotResult(report: ShotReport, changes: TableChanges, restingAt: ReadonlyMap<string, Vec2>): void {
+  private showShotResult(report: ShotReport, changes: TableChanges): void {
     const shooter = this.profile(report.playerId);
+    const gaddha = this.viewport.toScreen(TABLE.gaddhaCenter);
     report.events.forEach((event, i) => {
-      const at = event.kind === 'gaddha' ? TABLE.gaddhaCenter : (restingAt.get(event.marbleId) ?? TABLE.gaddhaCenter);
       const view = this.views.get(event.marbleId);
       const returnedTo = changes.returned.get(event.marbleId);
       if (returnedTo) {
-        // Foul: the marble goes back into the circle (out of the bowl, if it fell in).
+        // Foul: the marble comes out of the bowl and goes back to its starting spot.
         this.leaveBowl(event.marbleId);
         view?.reappear(returnedTo, 550 + i * 120);
-      } else if (event.kind === 'gaddha') {
+      } else if (view) {
         // It stays on show in the bowl until the marbles are re-racked.
         this.views.delete(event.marbleId);
-        if (view) this.bowlViews.set(event.marbleId, view);
-      } else {
-        this.views.delete(event.marbleId);
-        view?.collect();
-        this.time.delayedCall(700, () => view?.destroy());
+        this.bowlViews.set(event.marbleId, view);
       }
-
-      const label = event.voided ? '✗' : `+${event.points}`;
-      let color = event.kind === 'gaddha' ? '#ffd166' : '#fff8ec';
-      if (event.voided) color = '#bdb3a6';
-      popText(this, this.viewport.toScreen(at), label, color, i * 120);
-      let cue: SoundCue = event.kind === 'gaddha' ? 'bigScore' : 'score';
-      if (event.voided) cue = 'void';
-      this.sfx.play(cue, { delay: 0.05 + i * 0.12 });
+      popText(this, gaddha, event.voided ? '✗' : `+${event.points}`, event.voided ? '#bdb3a6' : '#ffd166', i * 120);
     });
+    if (report.events.length > 0) {
+      const many = report.events.length > 1 ? 'bigScore' : 'score';
+      this.sfx.play(report.foul ? 'void' : many, { delay: 0.05 });
+    }
 
     if (changes.strikerLifted) this.views.get(STRIKER_ID)?.collect();
     if (changes.racked.size > 0) this.emptyBowl();
@@ -598,11 +768,9 @@ export class GameScene extends Phaser.Scene implements GameControls {
     } else if (report.reracked) {
       this.ui.showBanner('Level with no marbles left — re-rack!', 0xfacc15, 1100);
     } else if (report.suddenDeathStarted) {
-      this.ui.showBanner('Level! Sudden death', 0xfacc15, 900);
-    } else if (report.events.some((e) => e.kind === 'gaddha')) {
-      this.ui.showBanner(`Gaddha! +${report.points}`, shooter.color);
+      this.ui.showBanner('Level! One last shot each', 0xfacc15, 1100);
     } else if (report.points > 0) {
-      this.ui.announce(`${shooter.name} scores ${report.points}.`);
+      this.ui.showBanner(`Gaddha! +${report.points}`, shooter.color);
     }
     // The next player's banner appears in beginTurn(), after the popups have been read.
   }
@@ -635,9 +803,11 @@ export class GameScene extends Phaser.Scene implements GameControls {
       case 'targets-cleared':
         return result.winnerId ? 'All marbles cleared — highest score wins' : 'All marbles cleared with the scores level';
       case 'shots-exhausted':
-        return result.winnerId ? `Most points after ${sharedShots} shots` : `Level after ${sharedShots} shots`;
+        return result.winnerId ? `Most points after ${sharedShots} turns` : `Level after ${sharedShots} turns`;
       case 'sudden-death':
-        return 'Won in sudden death';
+        return 'Won on the last shot';
+      case 'closest-striker':
+        return 'Level on marbles — striker closest to the gaddha wins';
     }
   }
 
@@ -646,10 +816,11 @@ export class GameScene extends Phaser.Scene implements GameControls {
     const left = m.targetsInPlay.length;
     const detail = `${left} ${left === 1 ? 'marble' : 'marbles'} left · ${LAYOUTS[this.setup.layoutId].name}`;
     if (m.phase === 'finished') return { main: 'Match over', detail };
-    if (m.isSuddenDeath) return { main: 'Sudden death', detail };
+    if (m.isSuddenDeath) return { main: 'Last shot each', detail };
     if (m.isReplyShot) return { main: 'Reply shot', detail };
-    const shotNumber = m.rules.sharedShots - m.shotsRemaining + 1;
-    return { main: `Shot ${shotNumber} of ${m.rules.sharedShots}`, detail };
+    if (m.isBonusShot) return { main: 'Bonus shot', detail };
+    const turn = m.rules.sharedShots - m.shotsRemaining + 1;
+    return { main: `Turn ${turn} of ${m.rules.sharedShots}`, detail };
   }
 
   // --- Physics events -------------------------------------------------------
@@ -680,7 +851,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.bowlSlots = this.bowlSlots.map((id) => (id === STRIKER_ID ? id : null));
   }
 
-  /** Glass clacking on glass, or a marble bumping the soil ridge. */
+  /** Glass clacking on glass, or a marble bumping the ridge, a stone or a brick. */
   private onCollision(event: CollisionEvent): void {
     if (event.impactSpeed < FX.minImpactSpeed) return;
     const strength = event.impactSpeed / FX.fullImpactSpeed;
@@ -698,16 +869,8 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.sfx.play('clack', { strength });
   }
 
-  /** Dust behind fast marbles, and chalk dust where a marble crosses the chalk line. */
+  /** Dust behind fast marbles. */
   private rollingEffects(m: MarbleSnapshot, dtSec: number): void {
-    const inside = distance(m.position, CHALK_CIRCLE.center) <= CHALK_CIRCLE.radius;
-    const wasInside = this.insideChalk.get(m.id);
-    this.insideChalk.set(m.id, inside);
-    if (wasInside !== undefined && wasInside !== inside && m.speed > 0) {
-      this.fx.chalkPuff(this.viewport.toScreen(m.position));
-      this.sfx.play('chalk', { strength: m.speed / FX.fullImpactSpeed });
-    }
-
     if (m.speed < FX.trailSpeed) {
       this.trailDistance.delete(m.id);
       return;
@@ -724,17 +887,18 @@ export class GameScene extends Phaser.Scene implements GameControls {
   // --- Input ----------------------------------------------------------------
 
   private onPointerDown(point: Vec2): void {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.isComputerTurn) return;
     if (this.control.press(point) === 'placing') this.placeStriker();
   }
 
   private onPointerMove(point: Vec2): void {
-    if (this.phase !== 'ready') return;
+    if (this.phase !== 'ready' || this.isComputerTurn) return;
     this.control.move(point);
     if (this.control.mode === 'placing') this.placeStriker();
   }
 
   private onPointerUp(): void {
+    if (this.phase === 'ready' && this.isComputerTurn) return; // its aim is not ours to release
     if (this.phase !== 'ready') {
       this.control.cancel();
       return;
@@ -752,31 +916,51 @@ export class GameScene extends Phaser.Scene implements GameControls {
     if (!keyboard) return;
     keyboard.on('keydown-R', () => (this.phase === 'over' ? this.playAgain() : this.restartMatch()));
     keyboard.on('keydown-ESC', () => {
-      if (this.control.mode !== 'idle') this.control.cancel();
+      if (this.control.mode !== 'idle' && !this.isComputerTurn) this.control.cancel();
       else if (this.phase !== 'over') this.ui.openMenu();
     });
     keyboard.on('keydown-F', () => this.scale.toggleFullscreen());
     keyboard.on('keydown-C', () => this.ui.cycleCameraView());
     keyboard.on('keydown-H', () => this.ui.openHelp());
     keyboard.on('keydown-M', () => this.ui.toggleSound());
-    // Left/right slide the striker around the ring (left is clockwise on screen,
-    // which moves it left while it sits on the near side).
-    const nudge = (steps: number) => {
-      if (this.phase !== 'ready' || this.control.mode !== 'idle') return;
-      this.control.nudge(steps);
+    // Left/right slide the striker along the line, or round the marble it is beside;
+    // up/down move it on to the next marble.
+    const move = (how: 'nudge' | 'next', steps: number) => {
+      if (this.phase !== 'ready' || this.control.mode !== 'idle' || this.isComputerTurn) return;
+      if (how === 'nudge') this.control.nudge(steps);
+      else this.control.nextMarble(steps);
       this.placeStriker();
     };
-    keyboard.on('keydown-LEFT', () => nudge(1));
-    keyboard.on('keydown-RIGHT', () => nudge(-1));
-    keyboard.on('keydown-A', () => nudge(1));
-    keyboard.on('keydown-D', () => nudge(-1));
+    keyboard.on('keydown-LEFT', () => move('nudge', -1));
+    keyboard.on('keydown-RIGHT', () => move('nudge', 1));
+    keyboard.on('keydown-A', () => move('nudge', -1));
+    keyboard.on('keydown-D', () => move('nudge', 1));
+    keyboard.on('keydown-UP', () => move('next', 1));
+    keyboard.on('keydown-DOWN', () => move('next', -1));
+    keyboard.on('keydown-W', () => move('next', 1));
+    keyboard.on('keydown-S', () => move('next', -1));
   }
 
   // --- Helpers --------------------------------------------------------------
 
   private placeStriker(): void {
     this.world.placeMarble(STRIKER_ID, this.control.strikerPosition);
-    this.strikerStarts.set(this.match.activePlayerId, { kind: 'ring', angle: this.control.angle });
+  }
+
+  private get obstacles(): readonly Obstacle[] {
+    return GROUNDS[this.setup.groundId].obstacles;
+  }
+
+  private get isComputerTurn(): boolean {
+    return this.setup.opponent !== 'friend' && this.match.activePlayerId === this.players[1].id;
+  }
+
+  private strikerType(id: PlayerId): StrikerType {
+    return STRIKERS[this.setup.strikers[PLAYERS.findIndex((p) => p.id === id)]];
+  }
+
+  private shotTuning(id: PlayerId): ShotTuning {
+    return { ...SHOT, maxSpeed: SHOT.maxSpeed * this.strikerType(id).speed };
   }
 
   /** Creates the view for a target marble the TableKeeper has placed (optionally popping in later). */

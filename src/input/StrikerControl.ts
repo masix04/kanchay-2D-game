@@ -1,17 +1,36 @@
-import { angleAround, pointOnCircle, type Circle } from '../core/geometry';
-import type { StrikerStart } from '../core/strikerStart';
+import { pointOnLine, type StrikerStart, type ThrowingLine } from '../core/strikerStart';
 import { distance, type Vec2 } from '../core/vec2';
 import { AimModel, type AimResult, type AimState, type AimTuning } from './AimModel';
 
 export type StrikerControlMode = 'idle' | 'aiming' | 'placing';
 
+/** How the striker is put down this turn: slid along the throwing line, or beside a marble. */
+export type PlacementKind = StrikerStart['kind'];
+
+/**
+ * Putting the striker down beside a marble. The scene answers from the
+ * marbles as they lie, using the rules in core/strikerStart.ts.
+ */
+export interface NearMarbles {
+  /** The allowed spot nearest to `point`, or null when there is none. */
+  snap(point: Vec2): Vec2 | null;
+  /** True when a press here is on (or right beside) a marble, rather than on the striker. */
+  grabs(point: Vec2, striker: Vec2): boolean;
+  /** Keyboard: round the marble it is beside (`around`), or on to the next marble (`next`). */
+  step(from: Vec2, how: 'around' | 'next', steps: number): Vec2 | null;
+}
+
 export interface PlacementTuning {
-  /** The shooting ring the striker slides along. */
-  readonly ring: Circle;
-  /** How far (cm) inside or outside the ring a press may start to move the striker. */
+  /** The throwing line the striker slides along. */
+  readonly line: ThrowingLine;
+  /** How far (cm) from the line a press may start to move the striker. */
   readonly bandWidth: number;
-  /** Angle (radians) the keyboard moves the striker per press. */
+  /** Distance (cm) the keyboard moves the striker per press. */
   readonly keyStep: number;
+  /** Moves a place on the line aside if something is lying there. */
+  readonly clear?: (point: Vec2) => Vec2;
+  /** Needed for turns where the striker is put down beside a marble. */
+  readonly near?: NearMarbles;
 }
 
 /**
@@ -19,27 +38,30 @@ export interface PlacementTuning {
  *
  * - press anywhere, pull back and release → aim and shoot (the pull is
  *   measured from where the press started, so it works at any screen edge)
- * - when the striker may be placed: press along the shooting ring and drag →
- *   slide the striker there (a press on the striker itself always aims)
+ * - on the line: press along the throwing line and drag → slide the striker
+ * - beside a marble: press a marble and drag → the striker is picked up and put
+ *   down beside it, on the side the finger is; dragging on to another marble
+ *   takes it there
  *
- * The striker either sits on the ring, free to slide, or on a fixed spot
- * (where it stopped last turn). Input adapters (mouse, touch, keyboard) feed it
- * ground-plane points; the scene reads `strikerPosition` and `aim` back.
+ * A press on the striker itself always aims. Input adapters (mouse, touch,
+ * keyboard) and the computer player feed it ground-plane points; the scene
+ * reads `strikerPosition` and `aim` back.
  */
 export class StrikerControl {
   private readonly aimModel: AimModel;
   private currentMode: StrikerControlMode = 'idle';
-  private strikerAngle: number;
-  /** Set when the striker must be played from where it lies. */
-  private fixedSpot: Vec2 | null = null;
+  private kind: PlacementKind = 'line';
+  private lineX: number;
+  /** Where the striker lies beside a marble (on `near` turns). */
+  private nearSpot: Vec2 = { x: 0, z: 0 };
 
   constructor(
     private readonly aimTuning: AimTuning,
     private readonly placement: PlacementTuning,
-    startAngle = Math.PI / 2,
+    startX = 0,
   ) {
     this.aimModel = new AimModel(aimTuning);
-    this.strikerAngle = normalizeAngle(startAngle);
+    this.lineX = pointOnLine(placement.line, startX).x;
   }
 
   get mode(): StrikerControlMode {
@@ -50,50 +72,81 @@ export class StrikerControl {
     return this.aimModel.state;
   }
 
-  /** True when the striker may be slid around the ring this turn. */
-  get canPlace(): boolean {
-    return this.fixedSpot === null;
+  /** How the striker is put down this turn. */
+  get placementKind(): PlacementKind {
+    return this.kind;
   }
 
-  /** Striker angle on the ring, in [-π, π] (meaningful while it can be placed). */
-  get angle(): number {
-    return this.strikerAngle;
+  /** Where along the line the player put the striker (meaningful on `line` turns). */
+  get x(): number {
+    return this.lineX;
   }
 
   get strikerPosition(): Vec2 {
-    return this.fixedSpot ?? pointOnCircle(this.placement.ring, this.strikerAngle);
+    if (this.kind === 'near') return this.nearSpot;
+    const point = pointOnLine(this.placement.line, this.lineX);
+    return this.placement.clear?.(point) ?? point;
   }
 
-  /** Puts the striker on the ring at an angle, free to slide. */
-  setAngle(angle: number): void {
+  /** Puts the striker on the line, free to slide. */
+  setLineX(x: number): void {
     this.cancel();
-    this.fixedSpot = null;
-    this.strikerAngle = normalizeAngle(angle);
+    this.kind = 'line';
+    this.lineX = pointOnLine(this.placement.line, x).x;
   }
 
-  /** Sets where the striker is played from this turn. */
+  /**
+   * Sets how the striker is put down this turn. A `near` start is moved to the
+   * allowed spot nearest to it; with no room beside any marble, the striker
+   * goes on the line instead.
+   */
   setStart(start: StrikerStart): void {
-    if (start.kind === 'ring') {
-      this.setAngle(start.angle);
+    if (start.kind === 'line') {
+      this.setLineX(start.x);
+      return;
+    }
+    this.cancel();
+    const spot = this.placement.near?.snap(start.position) ?? null;
+    if (spot) {
+      this.kind = 'near';
+      this.nearSpot = spot;
     } else {
-      this.cancel();
-      this.fixedSpot = start.position;
+      this.setLineX(start.position.x);
     }
   }
 
-  /** Keyboard nudge: +1 or -1 steps around the ring. Ignored mid-gesture or on a fixed spot. */
+  /** Puts the striker at `point` (or the allowed place nearest to it), e.g. for the computer. */
+  placeAt(point: Vec2): void {
+    this.cancel();
+    if (this.kind === 'line') this.lineX = pointOnLine(this.placement.line, point.x).x;
+    else this.nearSpot = this.placement.near?.snap(point) ?? this.nearSpot;
+  }
+
+  /**
+   * Keyboard nudge, ignored mid-gesture: along the line (+1 steps right), or
+   * round the marble the striker is beside.
+   */
   nudge(steps: number): void {
-    if (this.currentMode !== 'idle' || !this.canPlace) return;
-    this.strikerAngle = normalizeAngle(this.strikerAngle + steps * this.placement.keyStep);
+    if (this.currentMode !== 'idle') return;
+    if (this.kind === 'line') {
+      this.lineX = pointOnLine(this.placement.line, this.lineX + steps * this.placement.keyStep).x;
+    } else {
+      this.nearSpot = this.placement.near?.step(this.nearSpot, 'around', steps) ?? this.nearSpot;
+    }
+  }
+
+  /** Keyboard: moves the striker beside the next (+1) or previous (-1) marble. Only on `near` turns. */
+  nextMarble(steps: number): void {
+    if (this.currentMode !== 'idle' || this.kind !== 'near') return;
+    this.nearSpot = this.placement.near?.step(this.nearSpot, 'next', steps) ?? this.nearSpot;
   }
 
   /** Starts a gesture. Returns what the press turned into. */
   press(point: Vec2): StrikerControlMode {
     if (this.currentMode !== 'idle') return this.currentMode;
-    const onStriker = distance(this.strikerPosition, point) <= this.aimTuning.grabRadius;
-    if (!onStriker && this.canPlace && this.isOnRingBand(point)) {
+    if (this.startsPlacing(point)) {
       this.currentMode = 'placing';
-      this.slideTo(point);
+      this.moveTo(point);
     } else {
       this.currentMode = 'aiming';
       this.aimModel.begin(this.strikerPosition, point);
@@ -103,7 +156,7 @@ export class StrikerControl {
 
   move(point: Vec2): void {
     if (this.currentMode === 'aiming') this.aimModel.update(point);
-    else if (this.currentMode === 'placing') this.slideTo(point);
+    else if (this.currentMode === 'placing') this.moveTo(point);
   }
 
   /** Ends the gesture. Returns a shot only when an aim was released with enough pull. */
@@ -118,18 +171,21 @@ export class StrikerControl {
     this.currentMode = 'idle';
   }
 
-  private isOnRingBand(point: Vec2): boolean {
-    const { ring, bandWidth } = this.placement;
-    return Math.abs(distance(ring.center, point) - ring.radius) <= bandWidth;
+  private startsPlacing(point: Vec2): boolean {
+    if (this.kind === 'near') return this.placement.near?.grabs(point, this.nearSpot) ?? false;
+    const onStriker = distance(this.strikerPosition, point) <= this.aimTuning.grabRadius;
+    return !onStriker && this.isOnLineBand(point);
   }
 
-  private slideTo(point: Vec2): void {
-    if (distance(this.placement.ring.center, point) === 0) return;
-    this.strikerAngle = angleAround(this.placement.ring.center, point);
+  private isOnLineBand(point: Vec2): boolean {
+    const { line, bandWidth } = this.placement;
+    return (
+      Math.abs(point.z - line.z) <= bandWidth && point.x >= line.minX - bandWidth && point.x <= line.maxX + bandWidth
+    );
   }
-}
 
-/** Wraps an angle into [-π, π]. */
-function normalizeAngle(a: number): number {
-  return Math.atan2(Math.sin(a), Math.cos(a));
+  private moveTo(point: Vec2): void {
+    if (this.kind === 'line') this.lineX = pointOnLine(this.placement.line, point.x).x;
+    else this.nearSpot = this.placement.near?.snap(point) ?? this.nearSpot;
+  }
 }

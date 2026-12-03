@@ -4,9 +4,9 @@ import { fractalNoise2D, mulberry32, randRange, scatter, type Point, type Random
 
 /**
  * Paints the static courtyard once, into a single canvas: packed-earth floor,
- * broom marks, cracks, leaves, the soil ridge that bounds play, the scratched
- * shooting ring, the chalk circle and the gaddha. Nothing here changes during
- * play, so the whole scene costs one image draw per frame.
+ * broom marks, cracks, leaves, the soil ridge that bounds play, the chalk
+ * throwing line and the gaddha. Nothing here changes during play, so the whole
+ * scene costs one image draw per frame.
  *
  * Light comes from the top-left everywhere (matching the marble shadows).
  */
@@ -31,7 +31,7 @@ export function paintCourtyard(ctx: CanvasRenderingContext2D, input: CourtyardPa
   const rand = mulberry32(seed);
   const floor = floorRect(vp, table);
   const center = vp.toScreen(table.gaddhaCenter);
-  const playZone = { center, radius: vp.px(table.shootingRingRadius + 4) };
+  const playZone = { center, radius: vp.px(table.throwingLine.z + 5) };
 
   paintOuterGround(ctx, width, height, seed);
   paintEarth(ctx, floor, seed);
@@ -42,8 +42,7 @@ export function paintCourtyard(ctx: CanvasRenderingContext2D, input: CourtyardPa
   paintLeaves(ctx, rand, floor, playZone, vp);
   paintRidge(ctx, floor, vp, seed);
   paintWallShadow(ctx, floor, vp);
-  paintShootingRing(ctx, rand, vp, table);
-  paintChalkCircle(ctx, rand, vp, table, width, height);
+  paintThrowingLine(ctx, rand, vp, table, width, height);
   paintGaddha(ctx, rand, vp, table);
 }
 
@@ -145,7 +144,7 @@ function paintEarth(ctx: CanvasRenderingContext2D, floor: ScreenRect, seed: numb
 /** Packed, slightly darker earth where players kneel and the marbles roll most. */
 function paintWornPatch(ctx: CanvasRenderingContext2D, vp: Viewport, table: TableConfig): void {
   const c = vp.toScreen(table.gaddhaCenter);
-  const r = vp.px(table.shootingRingRadius + 8);
+  const r = vp.px(table.throwingLine.z + 9);
   const g = ctx.createRadialGradient(c.x, c.y, r * 0.2, c.x, c.y, r);
   g.addColorStop(0, 'rgba(110,78,48,0.10)');
   g.addColorStop(0.75, 'rgba(110,78,48,0.08)');
@@ -153,16 +152,16 @@ function paintWornPatch(ctx: CanvasRenderingContext2D, vp: Viewport, table: Tabl
   ctx.fillStyle = g;
   ctx.fillRect(c.x - r, c.y - r, r * 2, r * 2);
 
-  // Knee marks just outside the shooting ring on the near and far sides.
-  for (const side of [-1, 1]) {
-    const k = vp.toScreen({ x: table.gaddhaCenter.x, z: table.gaddhaCenter.z + side * (table.shootingRingRadius + 6) });
+  // Knee marks just behind the throwing line, where players kneel to shoot.
+  for (const x of [-18, 0, 18]) {
+    const k = vp.toScreen({ x, z: table.throwingLine.z + 5 });
     for (const dx of [-1, 1]) {
       ctx.save();
-      ctx.translate(k.x + dx * vp.px(5), k.y);
+      ctx.translate(k.x + dx * vp.px(4), k.y);
       ctx.scale(1, 0.55);
-      const kr = vp.px(4.5);
+      const kr = vp.px(3.8);
       const kg = ctx.createRadialGradient(0, 0, 0, 0, 0, kr);
-      kg.addColorStop(0, 'rgba(95,66,40,0.16)');
+      kg.addColorStop(0, 'rgba(95,66,40,0.14)');
       kg.addColorStop(1, 'rgba(95,66,40,0)');
       ctx.fillStyle = kg;
       ctx.beginPath();
@@ -446,33 +445,8 @@ function paintWallShadow(ctx: CanvasRenderingContext2D, floor: ScreenRect, vp: V
   ctx.fillRect(0, 0, ctx.canvas.width, floor.y + depth);
 }
 
-/** The shooting ring, scratched into the dirt with a stick: a groove with a lit lower lip. */
-function paintShootingRing(ctx: CanvasRenderingContext2D, rand: Random, vp: Viewport, table: TableConfig): void {
-  const c = vp.toScreen(table.gaddhaCenter);
-  const r = vp.px(table.shootingRingRadius);
-  ctx.save();
-  ctx.lineCap = 'round';
-  let a = 0;
-  while (a < Math.PI * 2) {
-    const len = randRange(rand, 0.18, 0.42);
-    const jitter = randRange(rand, -1.2, 1.2);
-    for (const [dx, dy, colour, width] of [
-      [0.9, 1.1, 'rgba(235,205,160,0.40)', 1.4],
-      [0, 0, 'rgba(70,44,22,0.50)', randRange(rand, 1.4, 2.2)],
-    ] as const) {
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.arc(c.x + dx, c.y + dy, r + jitter, a, a + len);
-      ctx.stroke();
-    }
-    a += len + randRange(rand, 0.02, 0.08); // small gaps where the stick skipped
-  }
-  ctx.restore();
-}
-
-/** The chalk circle: many short, uneven strokes, then powdery grain rubbed out of them. */
-function paintChalkCircle(
+/** The throwing line: a straight chalk stroke with a short tick at each end. */
+function paintThrowingLine(
   ctx: CanvasRenderingContext2D,
   rand: Random,
   vp: Viewport,
@@ -484,41 +458,44 @@ function paintChalkCircle(
   const scale = ctx.getTransform().a || 1;
   const [layer, lc] = offscreen(width * scale, height * scale);
   lc.scale(scale, scale);
-  const c = vp.toScreen(table.gaddhaCenter);
-  const r = vp.px(table.circleRadius);
+  const { z, minX, maxX } = table.throwingLine;
+  const from = vp.toScreen({ x: minX, z });
+  const to = vp.toScreen({ x: maxX, z });
+  const span = to.x - from.x;
   lc.lineCap = 'round';
+  lc.strokeStyle = CHALK;
 
-  // Faint dust halo.
-  lc.strokeStyle = 'rgba(247,242,230,0.07)';
-  lc.lineWidth = vp.px(1.6);
-  lc.beginPath();
-  lc.arc(c.x, c.y, r, 0, Math.PI * 2);
-  lc.stroke();
-
+  // Many short, uneven strokes, like chalk dragged over earth.
   for (let pass = 0; pass < 3; pass++) {
-    let a = rand() * 0.3;
-    while (a < Math.PI * 2 + 0.2) {
-      const len = randRange(rand, 0.12, 0.3);
-      lc.strokeStyle = CHALK;
-      lc.globalAlpha = pass === 0 ? randRange(rand, 0.75, 0.95) : randRange(rand, 0.25, 0.5);
-      lc.lineWidth = vp.px(pass === 0 ? randRange(rand, 0.38, 0.55) : randRange(rand, 0.15, 0.3));
-      const rr = r + randRange(rand, -0.6, 0.6) + (pass - 1) * 1.2;
+    let x = from.x + rand() * 6;
+    while (x < to.x) {
+      const len = Math.min(randRange(rand, 18, 46), to.x - x);
+      lc.globalAlpha = pass === 0 ? randRange(rand, 0.7, 0.9) : randRange(rand, 0.25, 0.45);
+      lc.lineWidth = vp.px(pass === 0 ? randRange(rand, 0.36, 0.5) : randRange(rand, 0.15, 0.28));
+      const y = from.y + randRange(rand, -0.6, 0.6) + (pass - 1) * 1.2;
       lc.beginPath();
-      lc.arc(c.x, c.y, rr, a, a + len);
+      lc.moveTo(x, y);
+      lc.lineTo(x + len, y + randRange(rand, -0.8, 0.8));
       lc.stroke();
-      a += len * randRange(rand, 0.7, 0.95);
+      x += len * randRange(rand, 0.7, 0.95);
     }
+  }
+  lc.globalAlpha = 0.8;
+  lc.lineWidth = vp.px(0.45);
+  for (const end of [from, to]) {
+    lc.beginPath();
+    lc.moveTo(end.x, end.y - vp.px(1.8));
+    lc.lineTo(end.x, end.y + vp.px(1.8));
+    lc.stroke();
   }
   lc.globalAlpha = 1;
 
   // Rub powdery holes into the chalk so the ground shows through.
   lc.globalCompositeOperation = 'destination-out';
-  const band = vp.px(1.2);
-  for (let i = 0; i < 2600; i++) {
-    const a = rand() * Math.PI * 2;
-    const rr = r + randRange(rand, -band, band);
+  const band = vp.px(1);
+  for (let i = 0; i < 900; i++) {
     lc.fillStyle = `rgba(0,0,0,${randRange(rand, 0.35, 0.9)})`;
-    lc.fillRect(c.x + Math.cos(a) * rr, c.y + Math.sin(a) * rr, randRange(rand, 0.8, 1.8), randRange(rand, 0.8, 1.8));
+    lc.fillRect(from.x + rand() * span, from.y + randRange(rand, -band, band), randRange(rand, 0.8, 1.8), randRange(rand, 0.8, 1.8));
   }
   lc.globalCompositeOperation = 'source-over';
   ctx.drawImage(layer, 0, 0, width, height);

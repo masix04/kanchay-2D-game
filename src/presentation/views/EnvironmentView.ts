@@ -6,8 +6,9 @@ import { TEX } from '../textures';
 /**
  * The courtyard around the game. Draw order, back to front:
  *
- *   0    painted courtyard (floor, ridge, chalk circle, gaddha) — one static image
- *   1.5  striker guide on the shooting ring
+ *   0    painted courtyard (floor, ridge, throwing line, gaddha) — one static image
+ *   1.5  striker guide on the throwing line
+ *   1.8  stones, bricks and sticks
  *   2–3  marbles (shadow, caustic, rolling core, lighting)
  *   3.5  effects (dust, chalk puffs, flashes)
  *   4.5  neem-tree shadow, swaying gently over everything on the floor

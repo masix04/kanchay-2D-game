@@ -38,25 +38,21 @@ describe('TableKeeper', () => {
     for (const [id, home] of homes) expect(world.getMarble(id)!.position).toEqual(home); // nothing nudged
   });
 
-  it('takes scored knockouts off the floor', () => {
+  it('leaves marbles knocked far away where they are', () => {
     const { world, table, match } = setup();
     table.rack();
-    world.placeMarble('t0', { x: 45, z: 0 }); // knocked out of the circle
-    const changes = table.applyReport(shoot(match, { knockedOut: ['t0'], inGaddha: [], strikerInGaddha: false }));
-    expect(changes.removed).toEqual(['t0']);
-    expect(world.hasMarble('t0')).toBe(false);
+    world.placeMarble('t0', { x: 45, z: 0 });
+    const changes = table.applyReport(shoot(match, { inGaddha: [], strikerInGaddha: false, strikerToGaddha: 20 }));
+    expect(changes.removed).toEqual([]);
+    expect(world.getMarble('t0')!.position).toEqual({ x: 45, z: 0 });
   });
 
-  it('puts foul marbles back: a knocked-out one is moved, a sunk one is re-added', () => {
+  it('puts marbles sunk on a foul back on their starting spots', () => {
     const { world, homes, table, match } = setup();
     table.rack();
-    world.placeMarble('t0', { x: 45, z: 0 }); // knocked out
     world.removeMarble('t1'); // fell into the gaddha
-    const changes = table.applyReport(shoot(match, { knockedOut: ['t0'], inGaddha: ['t1'], strikerInGaddha: true }));
-    expect(changes.removed).toEqual([]);
-    expect(changes.returned.get('t0')).toEqual(homes.get('t0'));
+    const changes = table.applyReport(shoot(match, { inGaddha: ['t1'], strikerInGaddha: true, strikerToGaddha: null }));
     expect(changes.returned.get('t1')).toEqual(homes.get('t1'));
-    expect(world.getMarble('t0')!.position).toEqual(homes.get('t0'));
     expect(world.hasMarble('t1')).toBe(true);
   });
 
@@ -64,23 +60,24 @@ describe('TableKeeper', () => {
     const { world, homes, table, match } = setup();
     table.rack();
     world.placeMarble('t1', homes.get('t0')!); // t1 was pushed onto t0's spot...
-    world.placeMarble('t0', { x: 45, z: 0 }); // ...and t0 knocked out on a foul
-    const changes = table.applyReport(shoot(match, { knockedOut: ['t0'], inGaddha: [], strikerInGaddha: true }));
+    world.removeMarble('t0'); // ...and t0 sunk on a foul
+    const changes = table.applyReport(shoot(match, { inGaddha: ['t0'], strikerInGaddha: true, strikerToGaddha: null }));
     const spot = changes.returned.get('t0')!;
     expect(distance(spot, homes.get('t0')!)).toBeGreaterThanOrEqual(TARGET_MARBLE.radius * 2);
   });
 
   it('a re-rack lifts the striker and puts all seven marbles back', () => {
-    const { world, homes, table, match } = setup({ ...DEFAULT_RULES, foulReturnsMarbles: false, winningScore: 99 });
+    const rules = { ...DEFAULT_RULES, foulReturnsMarbles: false, winningScore: 99, extraShotOnScore: false };
+    const { world, homes, table, match } = setup(rules);
     table.rack();
     world.addMarble({ id: 'striker', position: homes.get('t3')!, ...STRIKER_MARBLE }); // pretend: no overlap yet
     world.removeMarble('t3');
     const outcomes: ShotOutcome[] = [
-      { knockedOut: ['t0'], inGaddha: [], strikerInGaddha: true },
-      { knockedOut: ['t1', 't2'], inGaddha: [], strikerInGaddha: false },
-      { knockedOut: ['t3', 't4'], inGaddha: [], strikerInGaddha: false },
-      { knockedOut: ['t5'], inGaddha: [], strikerInGaddha: false },
-      { knockedOut: ['t6'], inGaddha: [], strikerInGaddha: false },
+      { inGaddha: ['t0'], strikerInGaddha: true, strikerToGaddha: null },
+      { inGaddha: ['t1', 't2'], strikerInGaddha: false, strikerToGaddha: 20 },
+      { inGaddha: ['t3', 't4'], strikerInGaddha: false, strikerToGaddha: 20 },
+      { inGaddha: ['t5'], strikerInGaddha: false, strikerToGaddha: 20 },
+      { inGaddha: ['t6'], strikerInGaddha: false, strikerToGaddha: 20 },
     ];
     let changes = table.applyReport(shoot(match, outcomes[0]));
     for (const outcome of outcomes.slice(1)) changes = table.applyReport(shoot(match, outcome));

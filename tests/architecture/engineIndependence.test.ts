@@ -45,6 +45,12 @@ describe('engine independence', () => {
     expect(violations(files, /^phaser|^matter-js|presentation\//)).toEqual([]);
   });
 
+  it('the computer player uses no engine and no screen code, so a 3D build can reuse it', () => {
+    const files = filesIn(join(SRC, 'ai'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(violations(files, /^phaser|^matter-js|presentation\/|ui\/|MatterPhysicsWorld/)).toEqual([]);
+  });
+
   it('procedural art painters use plain Canvas 2D only (no Phaser), so any renderer can reuse them', () => {
     const files = filesIn(join(SRC, 'presentation', 'art'));
     expect(files.length).toBeGreaterThan(0);

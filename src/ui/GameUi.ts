@@ -1,12 +1,16 @@
 import { BRAND } from '../config/brand';
+import { COMPUTER_NAME, OPPONENT_NAMES, OPPONENT_ORDER, type OpponentId } from '../config/computer';
 import { PLAYERS } from '../config/gameConfig';
+import { GROUND_ORDER, GROUNDS, type GroundId } from '../config/grounds';
 import { LAYOUT_ORDER, LAYOUTS, type LayoutId } from '../config/layouts';
+import { STRIKER_ORDER, STRIKERS, type StrikerTypeId } from '../config/strikers';
 import { DEFAULT_RULES } from '../core/MatchRules';
 import type { PlayerId, PlayerProfile } from '../core/types';
 import { CAMERA_MODES, type CameraMode, type Insets } from '../presentation/framing';
 import type { GameControls, GameOverText, GameUiPort, HintItem, StatusText } from '../presentation/GameUiPort';
 import type { SoundSettings } from '../audio/SoundEngine';
 import type { SoundCue } from '../audio/SoundPort';
+import { designPicker } from './designPicker';
 import { el, hex } from './dom';
 import { cameraIcon, gaddhaIcon, helpIcon, HINT_ICONS, menuIcon, pullIcon, slideIcon, spotIcon } from './icons';
 import { layoutPreview } from './layoutPreview';
@@ -344,15 +348,68 @@ export class GameUi implements GameUiPort {
         enterkeyhint: 'go',
       }),
     );
+    const strikerSelects = PLAYERS.map((_, i) =>
+      el(
+        'select',
+        { class: 'striker-select', 'aria-label': `Player ${i + 1}'s striker` },
+        ...STRIKER_ORDER.map((id) =>
+          el(
+            'option',
+            { value: id, selected: id === this.settings.strikers[i], title: STRIKERS[id].description },
+            `${STRIKERS[id].name} striker`,
+          ),
+        ),
+      ),
+    );
+    const playerLabels = PLAYERS.map((_, i) =>
+      el('label', { for: `player-${i + 1}` }, i === 0 ? 'Player 1 · breaks first' : 'Player 2'),
+    );
+    const designPickers = PLAYERS.map((player, i) => designPicker(i, hex(player.color), this.settings.designs[i]));
     const playerRows = PLAYERS.map((player, i) =>
       el(
         'div',
         { class: 'player-row', style: `--pc:${hex(player.color)}` },
-        el('span', { class: 'dot', 'aria-hidden': 'true' }),
-        el('label', { for: `player-${i + 1}` }, i === 0 ? 'Player 1 · breaks first' : 'Player 2'),
+        designPickers[i].button,
+        playerLabels[i],
         nameInputs[i],
+        strikerSelects[i],
+        designPickers[i].panel,
       ),
     );
+    const fineprint = el('p', { class: 'fineprint' });
+
+    /** A row of round buttons where exactly one is chosen. */
+    const choices = <T extends string>(name: string, ids: readonly T[], chosen: T, label: (id: T) => string) =>
+      el(
+        'div',
+        { class: 'choices' },
+        ...ids.map((id) =>
+          el(
+            'label',
+            { class: 'choice', for: `${name}-${id}` },
+            el('input', { type: 'radio', name, value: id, id: `${name}-${id}`, checked: id === chosen }),
+            el('span', {}, label(id)),
+          ),
+        ),
+      );
+    const opponents = choices('opponent', OPPONENT_ORDER, this.settings.opponent, (id) => OPPONENT_NAMES[id]);
+    const grounds = choices('ground', GROUND_ORDER, this.settings.groundId, (id) => GROUNDS[id].name);
+
+    // Against the computer, player 2 is not typed in; the friend's name is kept for next time.
+    let friendName = this.settings.names[1];
+    const showOpponent = (opponent: OpponentId) => {
+      const computer = opponent !== 'friend';
+      const input = nameInputs[1];
+      if (computer && !input.disabled) friendName = input.value;
+      input.disabled = computer;
+      input.value = computer ? COMPUTER_NAME : friendName;
+      playerLabels[1].textContent = computer ? `Player 2 · ${OPPONENT_NAMES[opponent].toLowerCase()}` : 'Player 2';
+      fineprint.textContent = computer
+        ? 'You against the computer.'
+        : 'Two players, one device. Pass it over after each turn.';
+    };
+    showOpponent(this.settings.opponent);
+    opponents.addEventListener('change', (e) => showOpponent((e.target as HTMLInputElement).value as OpponentId));
 
     const layoutOptions = LAYOUT_ORDER.map((id) => {
       const layout = LAYOUTS[id];
@@ -387,24 +444,36 @@ export class GameUi implements GameUiPort {
         el('h1', { id: 'start-title' }, BRAND.title),
         el('p', { class: 'subtitle' }, BRAND.subtitle),
       ),
+      el('fieldset', {}, el('legend', {}, 'Play against'), opponents),
       el('fieldset', {}, el('legend', {}, 'Players'), ...playerRows),
       el('fieldset', {}, el('legend', {}, 'Marble layout'), el('div', { class: 'layout-options' }, ...layoutOptions)),
+      el('fieldset', {}, el('legend', {}, 'On the ground'), grounds),
       el(
         'div',
         { class: 'actions' },
         this.playButton,
         howto,
       ),
-      el('p', { class: 'fineprint' }, 'Two players, one device. Pass it over after each shot.'),
+      fineprint,
     );
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!this.controls) return; // still loading
-      const names = normalizeNames(nameInputs.map((input) => input.value));
-      nameInputs.forEach((input, i) => (input.value = names[i]));
-      const checked = form.querySelector<HTMLInputElement>('input[name="layout"]:checked');
-      const layoutId = (checked?.value ?? this.settings.layoutId) as LayoutId;
-      this.settings = { ...this.settings, names, layoutId };
+      const computer = nameInputs[1].disabled;
+      const names = normalizeNames([nameInputs[0].value, computer ? friendName : nameInputs[1].value]);
+      nameInputs[0].value = names[0];
+      if (!computer) nameInputs[1].value = names[1];
+      friendName = names[1];
+      const checked = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)?.value;
+      this.settings = {
+        ...this.settings,
+        names,
+        layoutId: (checked('layout') ?? this.settings.layoutId) as LayoutId,
+        groundId: (checked('ground') ?? this.settings.groundId) as GroundId,
+        opponent: (checked('opponent') ?? this.settings.opponent) as OpponentId,
+        strikers: [strikerSelects[0].value as StrikerTypeId, strikerSelects[1].value as StrikerTypeId],
+        designs: [designPickers[0].value(), designPickers[1].value()],
+      };
       saveSettings(browserStorage(), this.settings);
       this.startReturn = null;
       this.controls?.startMatch(this.settings);
@@ -462,7 +531,7 @@ export class GameUi implements GameUiPort {
             this.controls?.restartMatch();
             this.hide();
           }),
-          button('Players & layout', () => {
+          button('Match setup', () => {
             this.startReturn = 'pause';
             this.show('start');
           }),
@@ -502,25 +571,28 @@ export class GameUi implements GameUiPort {
           ),
           item(
             'Where you shoot from:',
-            'for your first shot, drag along the dashed ring (or use ← →) to place your striker. After that you shoot from wherever it stopped — far away is just a harder shot. If it stops inside the ring, it moves straight back out onto it.',
+            'your first shot is from the chalk line: drag along it (or use ← →) to place your striker. After that, every turn, you pick your striker up and put it down close beside any marble: touch a marble and drag round it (or use ← → round it, ↑ ↓ for the next marble).',
           ),
           item(
             'Score:',
-            `knock a marble out of the chalk circle for +${r.knockoutPoints}, or sink it in the gaddha for +${r.gaddhaPoints}.`,
+            `put a marble in the gaddha (the pit) for +${r.gaddhaPoints}. A marble knocked far away does not score; it stays where it stops.`,
+          ),
+          item(
+            'Bonus shot:',
+            'if you score, you shoot again, but from further off: put your striker down a hand-span from the marbles (between the two faint rings), not right beside one.',
           ),
           item(
             'Foul:',
-            'if your striker falls into the gaddha, that shot scores nothing, the marbles go back, and you place your striker on the ring again.',
+            'if your striker falls into the gaddha, that shot scores nothing, the marbles go back, and your turn ends.',
           ),
-          item(
-            'Win:',
-            `first to ${r.winningScore} points. If you get there first, your opponent gets one reply shot to catch up.`,
-          ),
+          item('Win:', `first to ${r.winningScore} points, more than half of the marbles.`),
           item(
             'Otherwise:',
-            `after ${r.sharedShots} shots (${r.sharedShots / 2} each) the higher score wins; a tie goes to sudden death.`,
+            `after ${r.sharedShots} turns (${r.sharedShots / 2} each) the higher score wins. If level, you get one last shot each from the line: sink a marble, or else the striker closest to the gaddha wins.`,
           ),
-          item('Turns:', 'players alternate every shot, and take turns to break (shoot first) each match.'),
+          item('Strikers:', STRIKER_ORDER.map((id) => `${STRIKERS[id].name}: ${STRIKERS[id].description.toLowerCase()}.`).join(' ')),
+          item('Striker look:', 'press your striker on the start screen to pick how it looks. The look does not change how it plays.'),
+          item('Turns:', 'players alternate turns, and take turns to break (shoot first) each match.'),
           item('Camera:', 'the camera button (or C) switches between Auto, Whole yard and Close-up views.'),
         ),
         el('div', { class: 'actions' }, back),
@@ -570,16 +642,20 @@ export class GameUi implements GameUiPort {
             'Shoot',
             'Press anywhere, drag back and let go. The striker flies the other way; drag further for more power.',
           ),
+          row(slideIcon(), 'Place your striker', 'Your first shot: drag along the chalk line.', ['←', '→']),
           row(
-            slideIcon(),
-            'Place your striker',
-            'First shot, or after a foul: drag along the dashed ring.',
-            ['←', '→'],
+            spotIcon(),
+            'Move beside a marble',
+            'After that: touch any marble to put your striker close beside it, and drag round it to choose the side.',
+            ['←', '→', '↑', '↓'],
           ),
-          row(spotIcon(), 'Shoot from where it stopped', 'After your first shot, you play from wherever your striker came to rest.'),
-          row(gaddhaIcon(), 'Score', `Knock a marble out of the chalk circle: +${r.knockoutPoints}. Sink it in the gaddha: +${r.gaddhaPoints}.`),
+          row(
+            gaddhaIcon(),
+            'Score',
+            `Put a marble in the gaddha: +${r.gaddhaPoints}, and shoot again from a hand-span away.`,
+          ),
           row(cameraIcon(), 'Camera view', 'Switch between Auto, Whole yard and Close-up.', ['C']),
-          row(menuIcon(), 'Menu', 'Pause, restart, change players or layout.', ['Esc']),
+          row(menuIcon(), 'Menu', 'Pause, restart, or set up a new match.', ['Esc']),
         ),
         el(
           'p',
@@ -605,7 +681,7 @@ export class GameUi implements GameUiPort {
       this.hide();
       this.controls?.playAgain();
     });
-    const menu = el('button', { type: 'button', class: 'btn secondary' }, 'Players & layout');
+    const menu = el('button', { type: 'button', class: 'btn secondary' }, 'Match setup');
     menu.addEventListener('click', () => {
       this.startReturn = 'gameover';
       this.show('start');

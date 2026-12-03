@@ -7,17 +7,15 @@
 export type SoundCue =
   /** Glass marble striking glass marble. */
   | 'clack'
-  /** A marble bumping the soil ridge at the courtyard's edge. */
+  /** A marble bumping the soil ridge, a stone or a brick. */
   | 'bump'
   /** The striker flicked off the thumb. */
   | 'launch'
   /** A marble dropping into the gaddha bowl. */
   | 'gaddha'
-  /** A marble crossing the chalk line. */
-  | 'chalk'
-  /** A +1 knockout. */
+  /** One marble scored. */
   | 'score'
-  /** A +3 gaddha score. */
+  /** Several marbles scored in one shot. */
   | 'bigScore'
   /** Points that did not count (a foul shot). */
   | 'void'
@@ -25,7 +23,7 @@ export type SoundCue =
   | 'foul'
   /** The next player's turn. */
   | 'turn'
-  /** Marbles poured back into the circle. */
+  /** Marbles poured back onto the ground. */
   | 'rerack'
   | 'win'
   | 'draw'

@@ -1,5 +1,7 @@
 import Matter from 'matter-js';
+import { isSolid, type Obstacle } from '../core/obstacles';
 import type { Vec2 } from '../core/vec2';
+import { bumpPush, type BumpSpec } from './bumps';
 import { holePull, isCapturedBy } from './holes';
 import type {
   CaptureEvent,
@@ -32,6 +34,8 @@ export class MatterPhysicsWorld implements PhysicsWorld {
   /** Matter body id → marble id */
   private readonly marbleIds = new Map<number, string>();
   private readonly walls: Matter.Body[] = [];
+  private obstacles: Matter.Body[] = [];
+  private bumps: BumpSpec[] = [];
   private readonly listeners = new Set<CollisionListener>();
   private readonly captureListeners = new Set<CaptureListener>();
   private accumulatorMs = 0;
@@ -48,6 +52,7 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     this.engine.gravity.scale = 0;
 
     this.createWalls(options.bounds);
+    this.setObstacles(options.obstacles ?? []);
     Matter.Events.on(this.engine, 'collisionStart', this.handleCollisionStart);
   }
 
@@ -105,7 +110,7 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     let steps = 0;
     while (this.accumulatorMs >= stepMs) {
       this.applyRollingResistance(stepMs / 1000);
-      this.applyHoleSlopes(stepMs / 1000);
+      this.applySlopes(stepMs / 1000);
       Matter.Engine.update(this.engine, stepMs);
       // Checked every fixed step, so a marble crossing the hole cannot slip past between frames.
       this.captureMarbles();
@@ -140,6 +145,13 @@ export class MatterPhysicsWorld implements PhysicsWorld {
   onCapture(listener: CaptureListener): () => void {
     this.captureListeners.add(listener);
     return () => this.captureListeners.delete(listener);
+  }
+
+  setObstacles(obstacles: readonly Obstacle[]): void {
+    for (const body of this.obstacles) Matter.Composite.remove(this.engine.world, body);
+    this.obstacles = obstacles.filter(isSolid).map(createObstacle);
+    Matter.Composite.add(this.engine.world, this.obstacles);
+    this.bumps = obstacles.flatMap((o) => (o.kind === 'bump' ? [{ center: o.center, radius: o.radius }] : []));
   }
 
   clear(): void {
@@ -178,10 +190,18 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     }
   }
 
-  /** The floor slopes down into each hole, pulling nearby marbles towards it. */
-  private applyHoleSlopes(dtSec: number): void {
-    const holes = this.options.holes;
-    if (!holes?.length) return;
+  /**
+   * The floor slopes down into each hole, pulling nearby marbles towards it,
+   * and down off each bump, pushing marbles away from its top. A marble lying
+   * still where a bump is too gentle to set it rolling stays put (rolling
+   * resistance holds it), so it can never creep along forever.
+   */
+  private applySlopes(dtSec: number): void {
+    const holes = this.options.holes ?? [];
+    const { bumpSlope = 0, rollingDeceleration, restSpeed } = this.options.tuning;
+    // The push that gets a still marble past both rolling resistance and the rest speed in one step.
+    const startRolling = rollingDeceleration + restSpeed / dtSec;
+    if (holes.length === 0 && (this.bumps.length === 0 || bumpSlope === 0)) return;
     for (const body of this.bodies.values()) {
       const position = { x: body.position.x / UNITS_PER_CM, z: body.position.y / UNITS_PER_CM };
       let ax = 0;
@@ -190,6 +210,20 @@ export class MatterPhysicsWorld implements PhysicsWorld {
         const pull = holePull(hole, position);
         ax += pull.x;
         az += pull.z;
+      }
+      if (bumpSlope > 0 && this.bumps.length > 0) {
+        let bx = 0;
+        let bz = 0;
+        for (const bump of this.bumps) {
+          const push = bumpPush(bump, position, bumpSlope);
+          bx += push.x;
+          bz += push.z;
+        }
+        const still = body.velocity.x === 0 && body.velocity.y === 0;
+        if (!still || Math.hypot(bx, bz) > startRolling) {
+          ax += bx;
+          az += bz;
+        }
       }
       if (ax === 0 && az === 0) continue;
       const v = Matter.Body.getVelocity(body);
@@ -276,4 +310,12 @@ export class MatterPhysicsWorld implements PhysicsWorld {
     }
     Matter.Composite.add(this.engine.world, this.walls);
   }
+}
+
+function createObstacle(o: Obstacle): Matter.Body {
+  const options = { isStatic: true, label: o.id, restitution: 0, friction: 0 };
+  const x = o.center.x * UNITS_PER_CM;
+  const y = o.center.z * UNITS_PER_CM;
+  if (o.kind === 'stone' || o.kind === 'bump') return Matter.Bodies.circle(x, y, o.radius * UNITS_PER_CM, options, 40);
+  return Matter.Bodies.rectangle(x, y, o.width * UNITS_PER_CM, o.depth * UNITS_PER_CM, { ...options, angle: o.angle });
 }

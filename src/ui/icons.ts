@@ -43,22 +43,20 @@ export function pullIcon(): SVGSVGElement {
   );
 }
 
-/** Slide along the ring: a curved double-headed arrow round a marble. */
+/** Slide along the line: a marble on a straight double-headed arrow. */
 export function slideIcon(): SVGSVGElement {
   return icon(
-    svg('path', { d: 'M4.3 15.5a8.5 8.5 0 0 0 15.4 0', ...stroke }),
-    svg('path', { d: 'M2.6 12.6l1.7 2.9 3-1.4M21.4 12.6l-1.7 2.9-3-1.4', ...stroke }),
-    svg('circle', { cx: 12, cy: 20.3, r: 2.6, fill: 'currentColor' }),
-    svg('circle', { cx: 12, cy: 8.5, r: 2.4, ...stroke, 'stroke-width': 1.6 }),
+    svg('path', { d: 'M2.5 17h19M5.5 13.8 2.3 17l3.2 3.2M18.5 13.8 21.7 17l-3.2 3.2', ...stroke }),
+    svg('circle', { cx: 12, cy: 8, r: 3.6, fill: 'currentColor' }),
   );
 }
 
-/** Shoot from where it stopped: a marble inside a target ring. */
+/** Put the striker beside a marble: a marble with a dashed ring round it, and the striker inside the ring. */
 export function spotIcon(): SVGSVGElement {
   return icon(
-    svg('circle', { cx: 12, cy: 12, r: 3.4, fill: 'currentColor' }),
-    svg('circle', { cx: 12, cy: 12, r: 7.5, ...stroke, 'stroke-dasharray': '3 2.4' }),
-    svg('path', { d: 'M12 1.8v2.6M12 19.6v2.6M1.8 12h2.6M19.6 12h2.6', ...stroke }),
+    svg('circle', { cx: 13.5, cy: 10.5, r: 9, ...stroke, 'stroke-width': 1.5, 'stroke-dasharray': '2.6 2.4' }),
+    svg('circle', { cx: 13.5, cy: 10.5, r: 3.2, ...stroke }),
+    svg('circle', { cx: 8, cy: 16, r: 3.4, fill: 'currentColor' }),
   );
 }
 

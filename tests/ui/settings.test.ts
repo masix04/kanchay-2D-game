@@ -54,8 +54,32 @@ describe('sound settings', () => {
 describe('settings storage', () => {
   it('round-trips saved settings', () => {
     const storage = memoryStorage();
-    saveSettings(storage, { names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true, soundOn: false, volume: 0.35, vibration: false });
-    expect(loadSettings(storage)).toEqual({ names: ['Bilal', 'Hina'], layoutId: 'gate', cameraMode: 'close', coachSeen: true, soundOn: false, volume: 0.35, vibration: false });
+    const saved = {
+      names: ['Bilal', 'Hina'],
+      layoutId: 'gate',
+      groundId: 'bricks',
+      opponent: 'hard',
+      strikers: ['heavy', 'light'],
+      designs: ['night', 'candy'],
+      cameraMode: 'close',
+      coachSeen: true,
+      soundOn: false,
+      volume: 0.35,
+      vibration: false,
+    } as const;
+    saveSettings(storage, saved);
+    expect(loadSettings(storage)).toEqual(saved);
+  });
+
+  it('keeps settings saved before opponents, grounds and strikers existed', () => {
+    const old = normalizeSettings({ names: ['Bilal', 'Hina'], layoutId: 'split' });
+    expect(old).toMatchObject({ layoutId: 'split', opponent: 'friend', groundId: 'stones', strikers: ['allround', 'allround'] });
+    expect(normalizeSettings({ strikers: ['heavy', 'nope'] }).strikers).toEqual(['heavy', 'allround']);
+  });
+
+  it('keeps each striker look, and gives the classic look to one it does not know', () => {
+    expect(normalizeSettings({}).designs).toEqual(['classic', 'classic']);
+    expect(normalizeSettings({ designs: ['pearl', 'rainbow'] }).designs).toEqual(['pearl', 'classic']);
   });
 
   it('gives the defaults for missing, broken or invalid data', () => {

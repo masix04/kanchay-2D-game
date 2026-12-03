@@ -128,18 +128,13 @@ const gaddha: Recipe = (ctx, out, t, { variety }) => {
   clack(ctx, out, t + 0.16, { strength: 0.18, variety: (variety + 0.6) % 1 });
 };
 
-/** A whisper of chalk dust. */
-const chalk: Recipe = (ctx, out, t, { strength }) => {
-  noise(ctx, out, t, { filter: 'highpass', freq: 3200, gain: 0.03 + 0.03 * strength, attack: 0.01, decay: 0.07 });
-};
-
-/** +1: two plucked notes going up. */
+/** One marble: two plucked notes going up. */
 const score: Recipe = (ctx, out, t) => {
   tone(ctx, out, t, { type: 'triangle', freq: NOTE.E5, gain: 0.15, decay: 0.2 });
   tone(ctx, out, t + 0.07, { type: 'triangle', freq: NOTE.B5, gain: 0.15, decay: 0.28 });
 };
 
-/** +3: a bright rising arpeggio with a shimmer on top. */
+/** Several at once: a bright rising arpeggio with a shimmer on top. */
 const bigScore: Recipe = (ctx, out, t) => {
   [NOTE.C5, NOTE.E5, NOTE.G5, NOTE.C6].forEach((f, i) =>
     tone(ctx, out, t + i * 0.06, { type: 'triangle', freq: f, gain: 0.14, decay: 0.32 }),
@@ -206,7 +201,6 @@ export const RECIPES: Readonly<Record<SoundCue, Recipe>> = {
   bump,
   launch,
   gaddha,
-  chalk,
   score,
   bigScore,
   void: voided,

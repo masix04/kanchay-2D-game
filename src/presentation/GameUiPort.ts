@@ -1,4 +1,8 @@
+import type { OpponentId } from '../config/computer';
+import type { GroundId } from '../config/grounds';
 import type { LayoutId } from '../config/layouts';
+import type { StrikerDesignId } from '../config/strikerDesigns';
+import type { StrikerTypeId } from '../config/strikers';
 import type { PlayerId, PlayerProfile } from '../core/types';
 import type { CameraMode, Insets } from './framing';
 
@@ -9,7 +13,7 @@ import type { CameraMode, Insets } from './framing';
  */
 
 export interface StatusText {
-  /** Short, always shown, e.g. "Shot 3 of 12". */
+  /** Short, always shown, e.g. "Turn 3 of 24". */
   readonly main: string;
   /** Extra detail, e.g. "5 marbles left · Classic". */
   readonly detail: string;
@@ -70,13 +74,20 @@ export interface GameUiPort {
 export interface MatchSetup {
   readonly names: readonly [string, string];
   readonly layoutId: LayoutId;
+  /** What lies on the ground. */
+  readonly groundId: GroundId;
+  /** Whether player 2 is a friend or the computer. */
+  readonly opponent: OpponentId;
+  readonly strikers: readonly [StrikerTypeId, StrikerTypeId];
+  /** How each player's striker looks (only the look). */
+  readonly designs: readonly [StrikerDesignId, StrikerDesignId];
 }
 
 /** What the UI asks of the scene. */
 export interface GameControls {
-  /** Starts a fresh match with these players and layout; the first player breaks. */
+  /** Starts a fresh match with this setup; the first player breaks. */
   startMatch(setup: MatchSetup): void;
-  /** Starts the current match over, same players, layout and breaker. */
+  /** Starts the current match over, same setup and breaker. */
   restartMatch(): void;
   /** Starts the next match after one finished (the break alternates). */
   playAgain(): void;

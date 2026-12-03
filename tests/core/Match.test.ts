@@ -6,10 +6,10 @@ import type { ShotOutcome } from '../../src/core/ShotJudge';
 const PLAYERS = ['shan', 'asfand'];
 const TARGETS = ['t0', 't1', 't2', 't3', 't4', 't5', 't6'];
 
-const miss: ShotOutcome = { knockedOut: [], inGaddha: [], strikerInGaddha: false };
-const knock = (...ids: string[]): ShotOutcome => ({ ...miss, knockedOut: ids });
-const gaddha = (...ids: string[]): ShotOutcome => ({ ...miss, inGaddha: ids });
-const foul = (...knockedOut: string[]): ShotOutcome => ({ ...miss, knockedOut, strikerInGaddha: true });
+const miss: ShotOutcome = { inGaddha: [], strikerInGaddha: false, strikerToGaddha: 20 };
+const sink = (...ids: string[]): ShotOutcome => ({ ...miss, inGaddha: ids });
+const foul = (...inGaddha: string[]): ShotOutcome => ({ inGaddha, strikerInGaddha: true, strikerToGaddha: null });
+const missAt = (strikerToGaddha: number): ShotOutcome => ({ ...miss, strikerToGaddha });
 
 const newMatch = (rules: Partial<MatchRules> = {}) =>
   new Match(PLAYERS, TARGETS, { ...DEFAULT_RULES, ...rules });
@@ -24,30 +24,45 @@ const playMisses = (match: Match, count: number) => {
   for (let i = 0; i < count; i++) play(match);
 };
 
+const TURNS = DEFAULT_RULES.sharedShots;
+
 describe('Match — turns', () => {
-  it('starts with the first player, no score and all shots available', () => {
+  it('starts with the first player, no score and all turns available', () => {
     const m = newMatch();
     expect(m.activePlayerId).toBe('shan');
     expect(m.scores).toEqual({ shan: 0, asfand: 0 });
-    expect(m.shotsRemaining).toBe(12);
+    expect(m.shotsRemaining).toBe(TURNS);
     expect(m.targetsInPlay).toHaveLength(7);
     expect(m.phase).toBe('awaiting-shot');
-    expect(m.isReplyShot).toBe(false);
+    expect(m.isBonusShot).toBe(false);
   });
 
-  it('alternates every shot, even after scoring', () => {
+  it('alternates after a miss', () => {
     const m = newMatch();
-    expect(play(m, knock('t0')).nextPlayerId).toBe('asfand');
+    expect(play(m).nextPlayerId).toBe('asfand');
     expect(play(m).nextPlayerId).toBe('shan');
-    expect(play(m, gaddha('t1')).nextPlayerId).toBe('asfand');
-    expect(m.shotsTakenBy('shan')).toBe(2);
-    expect(m.shotsTakenBy('asfand')).toBe(1);
+    expect(m.shotsRemaining).toBe(TURNS - 2);
   });
 
-  it('gives the same player another shot after scoring when extraShotOnScore is on', () => {
-    const m = newMatch({ extraShotOnScore: true });
-    expect(play(m, knock('t0')).nextPlayerId).toBe('shan');
-    expect(play(m).nextPlayerId).toBe('asfand');
+  it('scoring earns a bonus shot that does not use up a turn', () => {
+    const m = newMatch();
+    const r = play(m, sink('t0'));
+    expect(r.nextPlayerId).toBe('shan');
+    expect(r.bonusShotNext).toBe(true);
+    expect(m.isBonusShot).toBe(true);
+    expect(m.shotsRemaining).toBe(TURNS);
+    const after = play(m); // the bonus shot misses: the turn is now over
+    expect(after.nextPlayerId).toBe('asfand');
+    expect(after.bonusShotNext).toBe(false);
+    expect(m.shotsRemaining).toBe(TURNS - 1);
+    expect(m.shotsTaken).toBe(2);
+    expect(m.shotsTakenBy('shan')).toBe(2);
+  });
+
+  it('with extraShotOnScore off, scoring passes the turn', () => {
+    const m = newMatch({ extraShotOnScore: false });
+    expect(play(m, sink('t0')).nextPlayerId).toBe('asfand');
+    expect(m.shotsRemaining).toBe(TURNS - 1);
   });
 
   it('guards the shot lifecycle', () => {
@@ -68,62 +83,52 @@ describe('Match — turns', () => {
 });
 
 describe('Match — scoring', () => {
-  it('scores +1 per knockout and +3 per gaddha, several per shot', () => {
+  it('scores one point for each marble in the gaddha', () => {
     const m = newMatch();
-    const r = play(m, { knockedOut: ['t0', 't1'], inGaddha: ['t2'], strikerInGaddha: false });
-    expect(r.points).toBe(5); // 1 + 1 + 3
-    expect(r.events.map((e) => [e.marbleId, e.kind, e.points])).toEqual([
-      ['t2', 'gaddha', 3],
-      ['t0', 'knockout', 1],
-      ['t1', 'knockout', 1],
+    const r = play(m, sink('t0', 't1'));
+    expect(r.points).toBe(2);
+    expect(r.events.map((e) => [e.marbleId, e.points])).toEqual([
+      ['t0', 1],
+      ['t1', 1],
     ]);
   });
 
   it('removes scored marbles and never scores a marble twice', () => {
     const m = newMatch();
-    play(m, knock('t0'));
+    play(m, sink('t0'));
     expect(m.targetsInPlay).not.toContain('t0');
-    const r = play(m, { knockedOut: ['t0', 'striker', 'nonsense'], inGaddha: ['t0'], strikerInGaddha: false });
+    const r = play(m, sink('t0', 'striker', 'nonsense'));
     expect(r.events).toEqual([]);
     expect(m.scores).toEqual({ shan: 1, asfand: 0 });
-  });
-
-  it('a marble reported as both sunk and knocked out scores once, as a gaddha', () => {
-    const m = newMatch();
-    const r = play(m, { knockedOut: ['t0'], inGaddha: ['t0'], strikerInGaddha: false });
-    expect(r.events).toHaveLength(1);
-    expect(r.points).toBe(3);
   });
 });
 
 describe('Match — fouls', () => {
-  it('voids the points and puts the marbles back into play', () => {
+  it('voids the points, puts the marbles back and gives no bonus shot', () => {
     const m = newMatch();
-    const r = play(m, { knockedOut: ['t0'], inGaddha: ['t1'], strikerInGaddha: true });
+    const r = play(m, foul('t0', 't1'));
     expect(r.foul).toBe('striker-in-gaddha');
     expect(r.points).toBe(0);
     expect(r.events.every((e) => e.voided && e.points === 0)).toBe(true);
     expect([...r.returnedToPlay].sort()).toEqual(['t0', 't1']);
-    expect(m.scores.shan).toBe(0);
     expect(m.targetsInPlay).toHaveLength(7);
     expect(r.nextPlayerId).toBe('asfand');
+    expect(r.bonusShotNext).toBe(false);
     // A returned marble can be scored again later.
-    expect(play(m, knock('t0')).points).toBe(1);
+    expect(play(m, sink('t0')).points).toBe(1);
   });
 
-  it('a foul that touches nothing just uses up the shot', () => {
+  it('a foul that sinks nothing else just uses up the turn', () => {
     const m = newMatch();
     const r = play(m, foul());
-    expect(r.foul).toBe('striker-in-gaddha');
     expect(r.events).toEqual([]);
     expect(r.returnedToPlay).toEqual([]);
-    expect(m.shotsRemaining).toBe(11);
+    expect(m.shotsRemaining).toBe(TURNS - 1);
   });
 
   it('with foulReturnsMarbles off, foul marbles leave play unscored', () => {
     const m = newMatch({ foulReturnsMarbles: false });
-    const r = play(m, foul('t0'));
-    expect(r.returnedToPlay).toEqual([]);
+    expect(play(m, foul('t0')).returnedToPlay).toEqual([]);
     expect(m.targetsInPlay).not.toContain('t0');
   });
 
@@ -135,213 +140,162 @@ describe('Match — fouls', () => {
   });
 });
 
-describe('Match — winning score and equal turns', () => {
-  it('the second player reaching the winning score wins at once (turns are already equal)', () => {
+describe('Match — winning', () => {
+  it('four marbles wins at once, since the opponent can no longer catch up', () => {
     const m = newMatch();
-    play(m); // shan 0
-    play(m, gaddha('t0')); // asfand 3
-    play(m); // shan 0
-    const r = play(m, knock('t1', 't2')); // asfand 5
-    expect(r.result).toEqual({ winnerId: 'asfand', reason: 'winning-score', scores: { shan: 0, asfand: 5 } });
+    play(m, sink('t0', 't1', 't2'));
+    const r = play(m, sink('t3'));
+    expect(r.result).toEqual({ winnerId: 'shan', reason: 'winning-score', scores: { shan: 4, asfand: 0 } });
     expect(r.nextPlayerId).toBeNull();
+    expect(r.bonusShotNext).toBe(false);
     expect(m.phase).toBe('finished');
-    expect(m.shotsRemaining).toBe(0);
     expect(() => m.startShot()).toThrow();
   });
 
-  it('the first player reaching it gives the opponent a reply shot', () => {
-    const m = newMatch();
-    play(m, gaddha('t0')); // shan 3
-    play(m); // asfand 0
-    const r = play(m, knock('t1', 't2')); // shan 5; asfand has shot once fewer
-    expect(r.result).toBeNull();
-    expect(r.replyShotNext).toBe(true);
-    expect(r.nextPlayerId).toBe('asfand');
-    expect(m.isReplyShot).toBe(true);
-    const final = play(m, knock('t3')); // asfand 1
-    expect(final.result).toMatchObject({ winnerId: 'shan', reason: 'winning-score' });
-    expect(m.isReplyShot).toBe(false);
-  });
-
-  it('a reply can overtake', () => {
-    const m = newMatch();
-    play(m, gaddha('t0')); // shan 3
-    play(m, knock('t1')); // asfand 1
-    play(m, knock('t2', 't3')); // shan 5
-    const r = play(m, gaddha('t4', 't5')); // asfand 7
-    expect(r.result).toMatchObject({ winnerId: 'asfand', reason: 'winning-score' });
-  });
-
-  it('a reply that levels the score goes to sudden death', () => {
-    const m = newMatch();
-    play(m, gaddha('t0')); // shan 3
-    play(m, gaddha('t1')); // asfand 3
-    play(m, knock('t2', 't3')); // shan 5
-    const r = play(m, knock('t4', 't5')); // asfand 5
-    expect(r.result).toBeNull();
-    expect(r.suddenDeathStarted).toBe(true);
-    expect(r.nextPlayerId).toBe('shan');
-    expect(m.isReplyShot).toBe(false);
-  });
-
-  it('no reply when the winning shot also cleared the last marble', () => {
-    const m = newMatch();
-    play(m, knock('t0', 't1', 't2')); // shan 3
-    play(m, knock('t3')); // asfand 1
-    const r = play(m, knock('t4', 't5', 't6')); // shan 6, nothing left to reply at
-    expect(r.result).toMatchObject({ winnerId: 'shan', reason: 'winning-score' });
-  });
-
-  it('with equalTurns off, the first player to reach it wins at once', () => {
-    const m = newMatch({ equalTurns: false });
-    play(m, gaddha('t0'));
-    play(m);
-    expect(play(m, knock('t1', 't2')).result).toMatchObject({ winnerId: 'shan', reason: 'winning-score' });
-  });
-
-  it('with extra shots, the opponent replies until both have shot equally often', () => {
-    const m = newMatch({ extraShotOnScore: true, winningScore: 3 });
-    play(m, knock('t0')); // shan 1, shoots again
-    play(m, knock('t1')); // shan 2, again
-    expect(play(m, knock('t2')).nextPlayerId).toBe('asfand'); // shan 3 after 3 shots
-    expect(play(m).nextPlayerId).toBe('asfand'); // 1 vs 3
-    expect(play(m, knock('t3')).nextPlayerId).toBe('asfand'); // 2 vs 3, scoring gives no extra here
-    expect(play(m).result).toMatchObject({ winnerId: 'shan', reason: 'winning-score' });
-  });
-});
-
-describe('Match — other endings', () => {
   it('ends when every target is cleared; higher score wins', () => {
     const m = newMatch({ winningScore: 99 });
-    play(m, knock('t0', 't1', 't2', 't3')); // shan 4
-    const r = play(m, knock('t4', 't5', 't6')); // asfand 3
+    play(m, sink('t0', 't1', 't2', 't3')); // shan 4, shoots again
+    play(m); // shan misses
+    const r = play(m, sink('t4', 't5', 't6')); // asfand 3
     expect(r.result).toMatchObject({ winnerId: 'shan', reason: 'targets-cleared' });
   });
 
-  it('after all shots the higher score wins', () => {
+  it('after all turns the higher score wins', () => {
     const m = newMatch();
-    play(m, knock('t0'));
-    playMisses(m, 10);
+    play(m, sink('t0'));
+    playMisses(m, TURNS - 1);
     expect(m.shotsRemaining).toBe(1);
     const r = play(m);
-    expect(r.shotNumber).toBe(12);
+    expect(r.shotNumber).toBe(TURNS + 1); // the bonus shot counts as a shot, not as a turn
     expect(r.result).toMatchObject({ winnerId: 'shan', reason: 'shots-exhausted' });
   });
 
-  it('a draw tie-break ends a level match when the shots run out', () => {
+  it('a draw tie-break ends a level match when the turns run out', () => {
     const m = newMatch({ tieBreak: 'draw' });
-    playMisses(m, 11);
+    playMisses(m, TURNS - 1);
     expect(play(m).result).toMatchObject({ winnerId: null, reason: 'shots-exhausted' });
   });
 });
 
+describe('Match — equal turns (optional rule)', () => {
+  const rules = { equalTurns: true, extraShotOnScore: false } as const;
+
+  it('the first player reaching the winning score gives the opponent a reply shot', () => {
+    const m = newMatch(rules);
+    play(m, sink('t0', 't1', 't2'));
+    play(m);
+    const r = play(m, sink('t3'));
+    expect(r.result).toBeNull();
+    expect(r.replyShotNext).toBe(true);
+    expect(r.nextPlayerId).toBe('asfand');
+    expect(play(m).result).toMatchObject({ winnerId: 'shan', reason: 'winning-score' });
+  });
+
+  it('cannot be combined with bonus shots', () => {
+    expect(() => newMatch({ equalTurns: true })).toThrow();
+  });
+});
+
 describe('Match — re-rack', () => {
-  it('cannot be needed with the default scoring: 7 marbles at 1 or 3 points always sum to an odd total', () => {
-    for (let gaddhaCount = 0; gaddhaCount <= 7; gaddhaCount++) {
-      const total = gaddhaCount * DEFAULT_RULES.gaddhaPoints + (7 - gaddhaCount) * DEFAULT_RULES.knockoutPoints;
-      expect(total % 2).toBe(1);
-    }
+  it('cannot be needed with the default scoring: 7 marbles never split level', () => {
+    expect((DEFAULT_RULES.targetMarbleCount * DEFAULT_RULES.gaddhaPoints) % 2).toBe(1);
   });
 
   // Level clears need marbles that leave play unscored, i.e. foulReturnsMarbles off.
-  const custom = { foulReturnsMarbles: false, winningScore: 99 } as const;
+  const custom = { foulReturnsMarbles: false, winningScore: 99, extraShotOnScore: false } as const;
 
-  it('marbles running out level puts all seven back, and regular shots continue', () => {
+  it('marbles running out level puts all seven back, and regular turns continue', () => {
     const m = newMatch(custom);
-    play(m, foul('t0')); // shan 0, t0 gone unscored
-    play(m, knock('t1', 't2')); // asfand 2
-    play(m, knock('t3', 't4')); // shan 2
-    play(m, knock('t5')); // asfand 3
-    const r = play(m, knock('t6')); // shan 3: level, nothing left
+    play(m, foul('t0'));
+    play(m, sink('t1', 't2')); // asfand 2
+    play(m, sink('t3', 't4')); // shan 2
+    play(m, sink('t5')); // asfand 3
+    const r = play(m, sink('t6')); // shan 3: level, nothing left
     expect(r.result).toBeNull();
     expect(r.reracked).toBe(true);
     expect(r.suddenDeathStarted).toBe(false);
     expect(m.targetsInPlay).toEqual(TARGETS);
-    expect(m.isSuddenDeath).toBe(false);
     expect(r.nextPlayerId).toBe('asfand');
-    expect(m.shotsRemaining).toBe(7);
-  });
-
-  it('a level clear on the last regular shot re-racks and starts sudden death', () => {
-    const m = newMatch(custom);
-    play(m, foul('t0')); // 1: shan 0
-    play(m, knock('t1')); // 2: asfand 1
-    play(m, knock('t2', 't3')); // 3: shan 2
-    play(m, knock('t4')); // 4: asfand 2
-    play(m, knock('t5')); // 5: shan 3
-    playMisses(m, 6); // 6–11
-    const r = play(m, knock('t6')); // 12: asfand 3, level, nothing left, no shots left
-    expect(r.reracked).toBe(true);
-    expect(r.suddenDeathStarted).toBe(true);
-    expect(r.nextPlayerId).toBe('shan');
-    expect(m.targetsInPlay).toHaveLength(7);
+    expect(m.shotsRemaining).toBe(TURNS - 5);
   });
 
   it('with a draw tie-break, a level clear is a draw instead', () => {
     const m = newMatch({ ...custom, tieBreak: 'draw' });
     play(m, foul('t0'));
-    play(m, knock('t1', 't2'));
-    play(m, knock('t3', 't4'));
-    play(m, knock('t5'));
-    expect(play(m, knock('t6')).result).toMatchObject({ winnerId: null, reason: 'targets-cleared' });
+    play(m, sink('t1', 't2'));
+    play(m, sink('t3', 't4'));
+    play(m, sink('t5'));
+    expect(play(m, sink('t6')).result).toMatchObject({ winnerId: null, reason: 'targets-cleared' });
   });
 });
 
-describe('Match — sudden death', () => {
-  const toSuddenDeath = () => {
+describe('Match — last shot each (closest striker)', () => {
+  const level = () => {
     const m = newMatch();
-    playMisses(m, 11);
+    playMisses(m, TURNS);
+    expect(m.isSuddenDeath).toBe(true);
+    return m;
+  };
+
+  it('if neither sinks, the striker closest to the gaddha wins', () => {
+    const m = level();
+    expect(play(m, missAt(9)).result).toBeNull();
+    expect(play(m, missAt(6)).result).toMatchObject({ winnerId: 'asfand', reason: 'closest-striker' });
+  });
+
+  it('sinking a marble beats getting close', () => {
+    const m = level();
+    play(m, { ...missAt(30), inGaddha: ['t0'] });
+    expect(play(m, missAt(4)).result).toMatchObject({ winnerId: 'shan', reason: 'sudden-death' });
+  });
+
+  it('a foul counts as farthest; if both foul, they shoot again', () => {
+    const m = level();
+    play(m, foul());
+    expect(play(m, missAt(60)).result).toMatchObject({ winnerId: 'asfand', reason: 'closest-striker' });
+    const again = level();
+    play(again, foul());
+    expect(play(again, foul()).result).toBeNull();
+    play(again, missAt(8));
+    expect(play(again, missAt(12)).result).toMatchObject({ winnerId: 'shan', reason: 'closest-striker' });
+  });
+});
+
+describe('Match — open-ended sudden death (optional rule)', () => {
+  const toSuddenDeath = () => {
+    const m = newMatch({ tieBreak: 'sudden-death' });
+    playMisses(m, TURNS - 1);
     const r = play(m);
     expect(r.result).toBeNull();
     expect(r.suddenDeathStarted).toBe(true);
-    expect(m.isSuddenDeath).toBe(true);
     expect(r.nextPlayerId).toBe('shan');
     expect(m.shotsRemaining).toBe(2);
     return m;
   };
 
-  it('starts when the shots run out level, with the first player shooting first', () => {
-    toSuddenDeath();
-  });
-
-  it('does not end mid-pair; a lead after the pair wins', () => {
+  it('does not end mid-pair; a lead after the pair wins, with no bonus shots', () => {
     const m = toSuddenDeath();
-    expect(play(m, knock('t0')).result).toBeNull(); // shan leads, but asfand still shoots
-    expect(m.shotsRemaining).toBe(1);
+    const r = play(m, sink('t0'));
+    expect(r.result).toBeNull(); // shan leads, but asfand still shoots
+    expect(r.bonusShotNext).toBe(false);
+    expect(r.nextPlayerId).toBe('asfand');
     expect(play(m).result).toMatchObject({ winnerId: 'shan', reason: 'sudden-death' });
   });
 
   it('the second player can level the pair, and it continues', () => {
     const m = toSuddenDeath();
-    play(m, knock('t0'));
-    const r = play(m, knock('t1'));
+    play(m, sink('t0'));
+    const r = play(m, sink('t1'));
     expect(r.result).toBeNull();
     expect(r.suddenDeathStarted).toBe(false);
     expect(r.nextPlayerId).toBe('shan');
     play(m);
-    expect(play(m, knock('t2')).result).toMatchObject({ winnerId: 'asfand', reason: 'sudden-death' });
+    expect(play(m, sink('t2')).result).toMatchObject({ winnerId: 'asfand', reason: 'sudden-death' });
   });
 
-  it('never grants extra shots in sudden death', () => {
-    const m = newMatch({ extraShotOnScore: true });
-    playMisses(m, 12);
-    expect(m.isSuddenDeath).toBe(true);
-    expect(play(m, knock('t0')).nextPlayerId).toBe('asfand');
-  });
-
-  it('reaching the winning score in sudden death still lets the opponent finish the pair', () => {
-    const m = newMatch({ winningScore: 3 });
-    playMisses(m, 12);
-    expect(play(m, gaddha('t0')).result).toBeNull(); // shan 3, asfand still shoots
-    expect(play(m, gaddha('t1')).result).toBeNull(); // asfand 3: level, next pair
-    play(m);
-    expect(play(m, knock('t2')).result).toMatchObject({ winnerId: 'asfand', reason: 'sudden-death' });
-  });
-
-  it('clearing the last marble while leading mid-pair wins (nothing left to reply at)', () => {
-    const m = newMatch({ winningScore: 99 });
-    playMisses(m, 12);
-    const r = play(m, knock('t0', 't1', 't2', 't3', 't4', 't5', 't6'));
+  it('clearing the last marble while leading mid-pair wins', () => {
+    const m = toSuddenDeath();
+    const r = play(m, sink(...TARGETS));
     expect(r.result).toMatchObject({ winnerId: 'shan', reason: 'targets-cleared' });
   });
 });

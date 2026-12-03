@@ -3,30 +3,34 @@
  * speeds are cm/s. Rules (scoring, shots, winning score) live in
  * core/MatchRules.ts; this file covers the physical table, marbles and feel.
  */
-import type { RespotArea } from '../core/respot';
+import type { Obstacle } from '../core/obstacles';
+import type { PlacedMarble, RespotArea } from '../core/respot';
 import type { ShotTuning } from '../core/shot';
+import type { NearPlacement, ThrowingLine } from '../core/strikerStart';
 import type { PlayerProfile } from '../core/types';
 import type { Vec2 } from '../core/vec2';
 import type { AimTuning } from '../input/AimModel';
 import type { HoleSpec } from '../simulation/holes';
 import type { PhysicsTuning, WorldBounds } from '../simulation/PhysicsWorld';
+import { STRIKERS } from './strikers';
 
 export interface TableConfig {
-  /** Radius of the chalk playing circle. */
-  readonly circleRadius: number;
   readonly gaddhaCenter: Vec2;
   readonly gaddhaRadius: number;
-  /** Strikers are placed on this ring, just outside the chalk circle. */
-  readonly shootingRingRadius: number;
+  /** Target marbles start within this distance of the gaddha. */
+  readonly rackRadius: number;
+  /** Each player's first shot is played from anywhere along this line. */
+  readonly throwingLine: ThrowingLine;
   /** Playable courtyard floor; marbles bounce off its edges. */
   readonly courtyard: WorldBounds;
 }
 
 export const TABLE: TableConfig = {
-  circleRadius: 30,
   gaddhaCenter: { x: 0, z: 0 },
-  gaddhaRadius: 2.2,
-  shootingRingRadius: 35,
+  gaddhaRadius: 4.2,
+  rackRadius: 20,
+  // Close to the marbles, so the first shot is a fair break.
+  throwingLine: { z: 22, minX: -24, maxX: 24 },
   courtyard: { minX: -78, maxX: 78, minZ: -44, maxZ: 44 },
 };
 
@@ -37,8 +41,8 @@ export interface MarbleSpec {
 
 /** A typical marble is ~1.6–2.5 cm across; slightly enlarged for readability. */
 export const TARGET_MARBLE: MarbleSpec = { radius: 1.2, mass: 5 };
-/** The striker is a little bigger and heavier. */
-export const STRIKER_MARBLE: MarbleSpec = { radius: 1.45, mass: 8 };
+/** The all-round striker, a little bigger and heavier than a target (see strikers.ts). */
+export const STRIKER_MARBLE: MarbleSpec = { radius: STRIKERS.allround.radius, mass: STRIKERS.allround.mass };
 
 export const PHYSICS: PhysicsTuning = {
   stepMs: 1000 / 240,
@@ -47,6 +51,8 @@ export const PHYSICS: PhysicsTuning = {
   restSpeed: 0.6,
   restitution: 0.9,
   friction: 0.02,
+  // Above rolling resistance plus rest speed (80 + 0.6 × 240 = 224), so a marble left on a bump's side rolls off.
+  bumpSlope: 260,
 };
 
 /**
@@ -54,8 +60,8 @@ export const PHYSICS: PhysicsTuning = {
  * across, and the sloped rim tips in any marble that stops right at the edge.
  */
 export const GADDHA_PHYSICS = {
-  captureSpeed: 70,
-  rimWidth: 0.7,
+  captureSpeed: 115,
+  rimWidth: 1.8,
   slopeAcceleration: 260,
 } as const;
 
@@ -74,16 +80,45 @@ export const gaddhaHole = (table: TableConfig = TABLE): HoleSpec => ({
 export const gaddhaBowlRadius = (table: TableConfig = TABLE): number => table.gaddhaRadius + GADDHA_PHYSICS.rimWidth;
 
 /**
- * Where marbles may be put back (after a foul, or when re-racking): well inside
- * the chalk circle and clear of the gaddha's rim, so they cannot roll in by themselves.
+ * Where target marbles may be put back (after a foul, or when re-racking):
+ * clear of the gaddha's rim, so they cannot roll in by themselves.
  */
-export const respotArea = (table: TableConfig = TABLE): RespotArea => ({
-  inside: { center: table.gaddhaCenter, radius: table.circleRadius - 2 },
-  keepOut: {
-    center: table.gaddhaCenter,
-    radius: table.gaddhaRadius + GADDHA_PHYSICS.rimWidth + TARGET_MARBLE.radius,
-  },
+export const respotArea = (obstacles: readonly Obstacle[] = [], table: TableConfig = TABLE): RespotArea => ({
+  bounds: table.courtyard,
+  keepOut: { center: table.gaddhaCenter, radius: gaddhaBowlRadius(table) + TARGET_MARBLE.radius },
+  obstacles,
   gap: 0.3,
+});
+
+/**
+ * Where a striker may be put down (on the line, or beside a marble): touching
+ * nothing, with its centre off the gaddha's bowl.
+ */
+export const strikerArea = (obstacles: readonly Obstacle[] = [], table: TableConfig = TABLE): RespotArea => ({
+  bounds: table.courtyard,
+  keepOut: { center: table.gaddhaCenter, radius: gaddhaBowlRadius(table) + 0.3 },
+  obstacles,
+  gap: 0.3,
+});
+
+/** The rule for putting a striker of this radius down beside the marbles in play. */
+export const nearPlacement = (
+  strikerRadius: number,
+  marbles: readonly PlacedMarble[],
+  obstacles: readonly Obstacle[] = [],
+  table: TableConfig = TABLE,
+): NearPlacement => ({ strikerRadius, marbles, area: strikerArea(obstacles, table), reach: PLACEMENT.nearReach });
+
+/** The rule for a bonus shot: the striker goes down a hand-span from the marbles, not right beside one. */
+export const handSpanPlacement = (
+  strikerRadius: number,
+  marbles: readonly PlacedMarble[],
+  obstacles: readonly Obstacle[] = [],
+  table: TableConfig = TABLE,
+): NearPlacement => ({
+  ...nearPlacement(strikerRadius, marbles, obstacles, table),
+  minGap: PLACEMENT.handSpan,
+  reach: PLACEMENT.handSpan + PLACEMENT.handBand,
 });
 
 export const SHOT: ShotTuning = {
@@ -97,14 +132,25 @@ export const AIM: AimTuning = {
   minPower: 0.04,
 };
 
-/** Moving the striker around the shooting ring before a shot. */
+/** Putting the striker down before a shot. */
 export const PLACEMENT = {
-  /** A press within this distance (cm) of the ring slides the striker there. */
+  /** A press within this distance (cm) of the line slides the striker there. */
   bandWidth: 8,
-  /** Arrow keys move the striker this far around the ring per press (radians). */
-  keyStep: Math.PI / 90,
-  /** Where each player's striker starts: π/2 is the near side, closest to the players. */
-  startAngle: Math.PI / 2,
+  /** Arrow keys move the striker this far per press (cm). */
+  keyStep: 1.5,
+  /** Where each player's striker starts along the line. */
+  startX: 0,
+  /** Beside a marble: the largest gap (cm) between the striker and the marble. */
+  nearReach: 6,
+  /**
+   * Bonus shot: the gap (cm) between the striker and the nearest marble is one
+   * hand-span, from `handSpan` to `handSpan + handBand`, so a run of bonus shots
+   * is harder than the turn's first shot.
+   */
+  handSpan: 18,
+  handBand: 2,
+  /** A press this close (cm) to a marble's edge picks the striker up and puts it beside that marble. */
+  marbleGrab: 2,
 } as const;
 
 export const PLAYERS: readonly PlayerProfile[] = [

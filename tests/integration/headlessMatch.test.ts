@@ -9,18 +9,16 @@ import {
   TARGET_MARBLE,
 } from '../../src/config/gameConfig';
 import { LAYOUT_ORDER, LAYOUTS } from '../../src/config/layouts';
-import { angleAround, pointOnCircle, type Circle } from '../../src/core/geometry';
 import { Match, type ShotReport } from '../../src/core/Match';
 import { DEFAULT_RULES } from '../../src/core/MatchRules';
 import { judgeShot } from '../../src/core/ShotJudge';
 import { launchVelocity } from '../../src/core/shot';
-import { add, normalize, sub } from '../../src/core/vec2';
+import { pointOnLine } from '../../src/core/strikerStart';
+import { add, distance, normalize, sub } from '../../src/core/vec2';
 import { MatterPhysicsWorld } from '../../src/simulation/MatterPhysicsWorld';
 import { runUntilRest } from '../../src/simulation/runUntilRest';
 import { TableKeeper } from '../../src/simulation/TableKeeper';
 
-const CHALK: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.circleRadius };
-const RING: Circle = { center: TABLE.gaddhaCenter, radius: TABLE.shootingRingRadius };
 
 /**
  * Plays complete matches with the real physics, judge and rules, wired the
@@ -45,12 +43,12 @@ function playMatch(layoutId: (typeof LAYOUT_ORDER)[number], power: number, seed:
   const match = new Match(['shan', 'asfand'], [...homes.keys()], DEFAULT_RULES);
   const reports: ShotReport[] = [];
 
-  while (match.phase !== 'finished' && reports.length < 60) {
-    // Shoot from the ring point behind a target, through it, towards the centre.
+  while (match.phase !== 'finished' && reports.length < 200) {
+    // Shoot from the line, through a target.
     const inPlay = match.targetsInPlay;
     const targetId = inPlay[(reports.length + seed) % inPlay.length];
     const target = world.getMarble(targetId)!.position;
-    const from = pointOnCircle(RING, angleAround(RING.center, target) + 0.05 * ((seed % 3) - 1));
+    const from = pointOnLine(TABLE.throwingLine, target.x * 1.5 + 2 * ((seed % 3) - 1));
     if (world.hasMarble('striker')) world.placeMarble('striker', from);
     else world.addMarble({ id: 'striker', position: from, ...STRIKER_MARBLE });
 
@@ -60,8 +58,9 @@ function playMatch(layoutId: (typeof LAYOUT_ORDER)[number], power: number, seed:
     world.launchMarble('striker', launchVelocity({ marbleId: 'striker', origin: from, direction, power }, SHOT));
     expect(runUntilRest(world)).toBeGreaterThan(0);
 
-    const resting = world.getMarbles().map(({ id, position }) => ({ id, position }));
-    const outcome = judgeShot({ strikerId: 'striker', gaddhaDrops: [...drops], resting }, CHALK, match.targetsInPlay);
+    const rest = world.getMarble('striker')?.position;
+    const strikerToGaddha = rest ? distance(rest, TABLE.gaddhaCenter) : null;
+    const outcome = judgeShot({ strikerId: 'striker', gaddhaDrops: drops, strikerToGaddha }, match.targetsInPlay);
     const report = match.endShot(outcome);
     table.applyReport(report);
     reports.push(report);
@@ -97,10 +96,16 @@ describe.each(LAYOUT_ORDER)('headless match on "%s"', (layoutId) => {
     if (result.reason === 'winning-score' && match.targetsInPlay.length > 0) {
       expect(match.shotsTakenBy(match.players[0])).toBe(match.shotsTakenBy(match.players[1]));
     }
-    // Turns alternated during the regular shots.
-    reports.slice(0, DEFAULT_RULES.sharedShots).forEach((r, i) => expect(r.playerId).toBe(match.players[i % 2]));
+    // The turn passed after every shot except the ones that earned a bonus.
+    for (let i = 1; i < reports.length; i++) {
+      if (reports[i - 1].suddenDeathStarted) continue; // the first player opens sudden death
+      const same = reports[i].playerId === reports[i - 1].playerId;
+      expect(same).toBe(reports[i - 1].bonusShotNext);
+    }
     // The winner, if any, has the higher score.
-    if (result.winnerId) {
+    if (result.reason === 'closest-striker') {
+      expect(result.scores[match.players[0]]).toBe(result.scores[match.players[1]]);
+    } else if (result.winnerId) {
       const loser = match.players.find((p) => p !== result.winnerId)!;
       expect(result.scores[result.winnerId]).toBeGreaterThan(result.scores[loser]);
     } else {
