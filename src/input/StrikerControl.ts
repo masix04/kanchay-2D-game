@@ -1,5 +1,5 @@
 import { pointOnLine, type StrikerStart, type ThrowingLine } from '../core/strikerStart';
-import { distance, type Vec2 } from '../core/vec2';
+import { add, distance, sub, ZERO, type Vec2 } from '../core/vec2';
 import { AimModel, type AimResult, type AimState, type AimTuning } from './AimModel';
 
 export type StrikerControlMode = 'idle' | 'aiming' | 'placing';
@@ -23,8 +23,11 @@ export interface NearMarbles {
 export interface PlacementTuning {
   /** The throwing line the striker slides along. */
   readonly line: ThrowingLine;
-  /** How far (cm) from the line a press may start to move the striker. */
-  readonly bandWidth: number;
+  /**
+   * A press this close (cm) to the striker's centre picks it up to move it.
+   * The scene can change it with setPickRadius(), e.g. to keep it finger-sized at any zoom.
+   */
+  readonly pickRadius: number;
   /** Distance (cm) the keyboard moves the striker per press. */
   readonly keyStep: number;
   /** Moves a place on the line aside if something is lying there. */
@@ -36,16 +39,14 @@ export interface PlacementTuning {
 /**
  * Everything the active player does before a shot, as pure gesture logic:
  *
- * - press anywhere, pull back and release → aim and shoot (the pull is
+ * - press the striker and drag → move it: along the throwing line, or round
+ *   the marbles (it is put down at the allowed place nearest the finger)
+ * - beside a marble: a press on another marble puts the striker beside that one
+ * - press anywhere else, pull back and release → aim and shoot (the pull is
  *   measured from where the press started, so it works at any screen edge)
- * - on the line: press along the throwing line and drag → slide the striker
- * - beside a marble: press a marble and drag → the striker is picked up and put
- *   down beside it, on the side the finger is; dragging on to another marble
- *   takes it there
  *
- * A press on the striker itself always aims. Input adapters (mouse, touch,
- * keyboard) and the computer player feed it ground-plane points; the scene
- * reads `strikerPosition` and `aim` back.
+ * Input adapters (mouse, touch, keyboard) and the computer player feed it
+ * ground-plane points; the scene reads `strikerPosition` and `aim` back.
  */
 export class StrikerControl {
   private readonly aimModel: AimModel;
@@ -54,14 +55,18 @@ export class StrikerControl {
   private lineX: number;
   /** Where the striker lies beside a marble (on `near` turns). */
   private nearSpot: Vec2 = { x: 0, z: 0 };
+  private pick: number;
+  /** While moving: striker centre minus the finger, so the striker does not jump under the finger. */
+  private grabOffset: Vec2 = ZERO;
 
   constructor(
-    private readonly aimTuning: AimTuning,
+    aimTuning: AimTuning,
     private readonly placement: PlacementTuning,
     startX = 0,
   ) {
     this.aimModel = new AimModel(aimTuning);
     this.lineX = pointOnLine(placement.line, startX).x;
+    this.pick = placement.pickRadius;
   }
 
   get mode(): StrikerControlMode {
@@ -86,6 +91,20 @@ export class StrikerControl {
     if (this.kind === 'near') return this.nearSpot;
     const point = pointOnLine(this.placement.line, this.lineX);
     return this.placement.clear?.(point) ?? point;
+  }
+
+  /** How close (cm) to the striker a press picks it up. */
+  get pickRadius(): number {
+    return this.pick;
+  }
+
+  setPickRadius(cm: number): void {
+    this.pick = cm;
+  }
+
+  /** True when a press here would pick the striker up (rather than aim). */
+  isOnStriker(point: Vec2): boolean {
+    return distance(this.strikerPosition, point) <= this.pick;
   }
 
   /** Puts the striker on the line, free to slide. */
@@ -118,8 +137,8 @@ export class StrikerControl {
   /** Puts the striker at `point` (or the allowed place nearest to it), e.g. for the computer. */
   placeAt(point: Vec2): void {
     this.cancel();
-    if (this.kind === 'line') this.lineX = pointOnLine(this.placement.line, point.x).x;
-    else this.nearSpot = this.placement.near?.snap(point) ?? this.nearSpot;
+    this.grabOffset = ZERO;
+    this.moveTo(point);
   }
 
   /**
@@ -144,19 +163,31 @@ export class StrikerControl {
   /** Starts a gesture. Returns what the press turned into. */
   press(point: Vec2): StrikerControlMode {
     if (this.currentMode !== 'idle') return this.currentMode;
-    if (this.startsPlacing(point)) {
+    if (this.isOnStriker(point)) {
+      // Picked up where it was touched: it follows the finger without jumping.
       this.currentMode = 'placing';
+      this.grabOffset = sub(this.strikerPosition, point);
+    } else if (this.kind === 'near' && this.placement.near?.grabs(point, this.nearSpot)) {
+      // A press on another marble puts the striker down beside it, on the finger's side.
+      this.currentMode = 'placing';
+      this.grabOffset = ZERO;
       this.moveTo(point);
     } else {
-      this.currentMode = 'aiming';
-      this.aimModel.begin(this.strikerPosition, point);
+      this.aimFrom(point);
     }
     return this.currentMode;
   }
 
+  /** Starts aiming with the finger at `point`, wherever it is (the computer uses this too). */
+  aimFrom(point: Vec2): void {
+    if (this.currentMode !== 'idle') return;
+    this.currentMode = 'aiming';
+    this.aimModel.begin(this.strikerPosition, point);
+  }
+
   move(point: Vec2): void {
     if (this.currentMode === 'aiming') this.aimModel.update(point);
-    else if (this.currentMode === 'placing') this.moveTo(point);
+    else if (this.currentMode === 'placing') this.moveTo(add(point, this.grabOffset));
   }
 
   /** Ends the gesture. Returns a shot only when an aim was released with enough pull. */
@@ -169,19 +200,6 @@ export class StrikerControl {
   cancel(): void {
     this.aimModel.cancel();
     this.currentMode = 'idle';
-  }
-
-  private startsPlacing(point: Vec2): boolean {
-    if (this.kind === 'near') return this.placement.near?.grabs(point, this.nearSpot) ?? false;
-    const onStriker = distance(this.strikerPosition, point) <= this.aimTuning.grabRadius;
-    return !onStriker && this.isOnLineBand(point);
-  }
-
-  private isOnLineBand(point: Vec2): boolean {
-    const { line, bandWidth } = this.placement;
-    return (
-      Math.abs(point.z - line.z) <= bandWidth && point.x >= line.minX - bandWidth && point.x <= line.maxX + bandWidth
-    );
   }
 
   private moveTo(point: Vec2): void {

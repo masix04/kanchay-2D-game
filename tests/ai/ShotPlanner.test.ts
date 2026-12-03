@@ -42,8 +42,23 @@ describe('computer player', () => {
     let clock = 0;
     expect(planner.step(1, () => clock++)).toBeNull();
     let shot = null;
-    for (let i = 0; i < 1000 && !shot; i++) shot = planner.step(1, () => clock++);
+    for (let i = 0; i < 200_000 && !shot; i++) shot = planner.step(1, () => clock++);
     expect(shot).not.toBeNull();
+  });
+
+  it('never runs a whole try-out in one go when short of time, and still picks the same shot', () => {
+    // A long try-out is split over several calls; the chosen shot must not depend on how.
+    const whole = new ShotPlanner(input()).step(Number.POSITIVE_INFINITY);
+    const sliced = new ShotPlanner(input());
+    let clock = 0;
+    let calls = 0;
+    let shot = null;
+    while (!shot) {
+      shot = sliced.step(1, () => clock++);
+      calls++;
+    }
+    expect(calls).toBeGreaterThan(COMPUTER_SKILLS.hard.candidates); // more calls than try-outs
+    expect(shot).toEqual(whole);
   });
 
   it('on a last shot with nothing to sink, stops its striker near the gaddha without fouling', () => {

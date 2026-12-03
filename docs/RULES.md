@@ -42,7 +42,7 @@ the setting that controls each rule is shown in `code`.
 - **Alternate break:** player 1 shoots first in the first match; after every finished
   match the other player shoots first in the next one.
 - **First shot:** each player's first shot is from the **throwing line**; they slide their
-  striker anywhere along it.
+  striker anywhere along it (by dragging the striker itself).
 - **After that**, on every turn (turns after a foul included), the player picks their
   striker up and puts it down **close beside any marble**: at most **6 cm** between the
   striker and the marble (`PLACEMENT.nearReach` in `src/config/gameConfig.ts`), on any

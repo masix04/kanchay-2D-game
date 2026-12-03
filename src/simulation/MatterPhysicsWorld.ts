@@ -1,5 +1,5 @@
 import Matter from 'matter-js';
-import { isSolid, type Obstacle } from '../core/obstacles';
+import { isSolid, type Obstacle, type SolidObstacle } from '../core/obstacles';
 import type { Vec2 } from '../core/vec2';
 import { bumpPush, type BumpSpec } from './bumps';
 import { holePull, isCapturedBy } from './holes';
@@ -312,10 +312,11 @@ export class MatterPhysicsWorld implements PhysicsWorld {
   }
 }
 
-function createObstacle(o: Obstacle): Matter.Body {
+/** A solid body for a stone, brick or stick (bumps have none: they are slopes, see applySlopes). */
+function createObstacle(o: SolidObstacle): Matter.Body {
   const options = { isStatic: true, label: o.id, restitution: 0, friction: 0 };
   const x = o.center.x * UNITS_PER_CM;
   const y = o.center.z * UNITS_PER_CM;
-  if (o.kind === 'stone' || o.kind === 'bump') return Matter.Bodies.circle(x, y, o.radius * UNITS_PER_CM, options, 40);
+  if (o.kind === 'stone') return Matter.Bodies.circle(x, y, o.radius * UNITS_PER_CM, options, 40);
   return Matter.Bodies.rectangle(x, y, o.width * UNITS_PER_CM, o.depth * UNITS_PER_CM, { ...options, angle: o.angle });
 }

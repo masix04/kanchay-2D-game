@@ -127,15 +127,21 @@ export const SHOT: ShotTuning = {
 };
 
 export const AIM: AimTuning = {
-  grabRadius: 6,
   maxPullDistance: 14,
   minPower: 0.04,
 };
 
 /** Putting the striker down before a shot. */
 export const PLACEMENT = {
-  /** A press within this distance (cm) of the line slides the striker there. */
-  bandWidth: 8,
+  /**
+   * A press this close (cm) to the striker's centre picks it up to move it; a press
+   * anywhere else aims. The scene keeps it at least fingertip-sized on small screens...
+   */
+  pickRadius: 2.4,
+  /** ...that is, at least this many CSS pixels... */
+  pickMinCssPx: 22,
+  /** ...but never more than this far (cm) beyond the striker's edge, so aiming from just behind it still works. */
+  pickMaxExtra: 2.6,
   /** Arrow keys move the striker this far per press (cm). */
   keyStep: 1.5,
   /** Where each player's striker starts along the line. */

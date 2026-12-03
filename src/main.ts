@@ -4,6 +4,7 @@ import { SoundEngine } from './audio/SoundEngine';
 import { BRAND } from './config/brand';
 import { GameUi } from './ui/GameUi';
 import { DEFAULT_SETTINGS } from './ui/settings';
+import { Splash } from './ui/splash';
 
 document.title = `${BRAND.title} — ${BRAND.subtitle}`;
 
@@ -14,14 +15,35 @@ const sound = new SoundEngine(DEFAULT_SETTINGS);
 const ui = new GameUi(uiRoot, sound);
 
 /**
- * The start screen is plain HTML and appears at once; the game engine (Phaser,
- * the biggest download by far) loads behind it while players type their names.
- * Waiting one frame lets the browser paint the start screen first.
+ * The splash screen (painted by index.html) covers the start screen while the
+ * game engine loads, then waits for a tap. That tap starts the sound, so the
+ * first thing players hear is a marble dropping into the gaddha.
+ */
+const splash = Splash.mount({
+  onStart: () => {
+    sound.unlock();
+    sound.play('clack', { strength: 0.6 });
+    sound.play('gaddha', { delay: 0.14 });
+    ui.focusScreen();
+  },
+});
+splash?.stage('code');
+ui.onReady(() => splash?.stage('ready'));
+
+/**
+ * The game engine (Phaser, the biggest download by far) loads separately.
+ * Waiting one frame lets the browser paint first.
  */
 requestAnimationFrame(() => {
   setTimeout(() => {
     import('./game')
-      .then(({ startGame }) => startGame(ui, sound))
-      .catch(() => ui.showLoadError());
+      .then(({ startGame }) => {
+        splash?.stage('engine');
+        startGame(ui, sound);
+      })
+      .catch(() => {
+        ui.showLoadError();
+        splash?.fail();
+      });
   }, 0);
 });

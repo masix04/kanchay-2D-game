@@ -4,7 +4,6 @@ import { launchVelocity, type ShotTuning } from '../core/shot';
 import { distance, dot, normalize, sub, type Vec2 } from '../core/vec2';
 import type { AimResult } from '../input/AimModel';
 import type { MarbleBodySpec, PhysicsWorld } from '../simulation/PhysicsWorld';
-import { runUntilRest } from '../simulation/runUntilRest';
 
 /** The computer's chosen shot, and where it takes it from. */
 export interface PlannedShot extends AimResult {
@@ -38,11 +37,23 @@ interface Candidate {
   readonly promise: number;
 }
 
+/** A try-out shot being played in its private world; it may take several frames. */
+interface Trial {
+  readonly candidate: Candidate;
+  readonly world: PhysicsWorld;
+  readonly drops: string[];
+  elapsedMs: number;
+}
+
 const POWERS = [0.4, 0.5, 0.6, 0.7, 0.82, 0.95];
 /** Thinner cuts than this (cosine) are not worth trying. */
 const MIN_CUT = 0.35;
 /** A try-out shot that has not stopped after this long is given up. */
 const MAX_SIM_MS = 12_000;
+/** Try-outs advance in steps of one 60 Hz frame of simulated time, as runUntilRest() does... */
+const SIM_FRAME_MS = 1000 / 60;
+/** ...and check the clock every few of them, so one long try-out cannot overrun the frame budget. */
+const FRAMES_PER_CLOCK_CHECK = 6;
 
 /**
  * The computer player. It tries shots out in a private copy of the table, using
@@ -54,6 +65,8 @@ export class ShotPlanner {
   private readonly candidates: readonly Candidate[];
   private readonly random: () => number;
   private next = 0;
+  /** The try-out in progress, carried over to the next step() if the budget ran out. */
+  private trial: Trial | null = null;
   private best: { candidate: Candidate; value: number } | null = null;
 
   constructor(private readonly input: PlannerInput) {
@@ -61,13 +74,19 @@ export class ShotPlanner {
     this.candidates = this.buildCandidates();
   }
 
-  /** Thinks for about `budgetMs`. Returns the shot once decided, otherwise null. */
+  /**
+   * Thinks for about `budgetMs`. Returns the shot once decided, otherwise null.
+   * A try-out that does not finish in time carries on in the next call, so the
+   * chosen shot is the same however the work is split up.
+   */
   step(budgetMs: number, now: () => number = () => performance.now()): PlannedShot | null {
     const stopAt = now() + budgetMs;
-    while (this.next < this.candidates.length) {
-      const candidate = this.candidates[this.next++];
-      const value = this.tryOut(candidate);
-      if (!this.best || value > this.best.value) this.best = { candidate, value };
+    while (this.trial || this.next < this.candidates.length) {
+      const trial = (this.trial ??= this.startTrial(this.candidates[this.next++]));
+      if (!this.runTrial(trial, stopAt, now)) return null;
+      this.trial = null;
+      const value = this.judge(trial);
+      if (!this.best || value > this.best.value) this.best = { candidate: trial.candidate, value };
       if (now() >= stopAt && this.next < this.candidates.length) return null;
     }
     return this.withMistake(this.best?.candidate ?? this.fallback());
@@ -128,17 +147,35 @@ export class ShotPlanner {
     return shots;
   }
 
-  /** Plays one candidate in a private world and says how good the result is. */
-  private tryOut(candidate: Candidate): number {
-    const { targets, striker, gaddha, tuning, createWorld } = this.input;
+  /** Sets one candidate up in a private world and launches it. */
+  private startTrial(candidate: Candidate): Trial {
+    const { targets, striker, tuning, createWorld } = this.input;
     const world = createWorld();
     const drops: string[] = [];
     world.onCapture((e) => drops.push(e.marbleId));
     for (const target of targets) world.addMarble(target);
     world.addMarble({ ...striker, position: candidate.origin });
     world.launchMarble(striker.id, launchVelocity({ marbleId: striker.id, ...candidate }, tuning));
-    runUntilRest(world, MAX_SIM_MS);
+    return { candidate, world, drops, elapsedMs: 0 };
+  }
 
+  /**
+   * Plays the try-out on until everything stops (true), or until the clock
+   * passes `stopAt` (false: call again to carry on). Steps exactly as
+   * runUntilRest() does, so the result never depends on the frame budget.
+   */
+  private runTrial(trial: Trial, stopAt: number, now: () => number): boolean {
+    for (let frames = 1; ; frames++) {
+      trial.world.advance(SIM_FRAME_MS);
+      trial.elapsedMs += SIM_FRAME_MS;
+      if (trial.world.isAtRest() || trial.elapsedMs >= MAX_SIM_MS) return true;
+      if (frames % FRAMES_PER_CLOCK_CHECK === 0 && now() >= stopAt) return false;
+    }
+  }
+
+  /** Says how good a finished try-out turned out, and frees its world. */
+  private judge({ world, drops }: Trial): number {
+    const { targets, striker, gaddha } = this.input;
     const rest = world.getMarble(striker.id)?.position;
     const outcome = judgeShot(
       { strikerId: striker.id, gaddhaDrops: drops, strikerToGaddha: rest ? distance(rest, gaddha) : null },

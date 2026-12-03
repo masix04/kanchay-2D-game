@@ -690,8 +690,11 @@ legend {
   border-radius: 12px;
   border: 2px solid transparent;
   background: rgba(0, 0, 0, 0.25);
+  padding: 4px 6px;
   font-weight: 700;
   font-size: 15px;
+  line-height: 1.15;
+  text-align: center;
   cursor: pointer;
 }
 

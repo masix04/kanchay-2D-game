@@ -7,3 +7,4 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 kanchay-2D-game/
+release/

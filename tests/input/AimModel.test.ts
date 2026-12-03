@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AimModel } from '../../src/input/AimModel';
 
-const tuning = { grabRadius: 6, maxPullDistance: 14, minPower: 0.04 };
+const tuning = { maxPullDistance: 14, minPower: 0.04 };
 const striker = { x: 0, z: 35 };
 
 describe('AimModel (pull-and-release)', () => {

@@ -62,10 +62,12 @@ export class GameUi implements GameUiPort {
   private current: ScreenId | null = null;
   /** Where "Back" on the how-to-play screen returns to. */
   private howtoReturn: ScreenId = 'start';
-  /** Where Escape on the players & layout screen returns to (none on first launch). */
+  /** Where Escape on the match setup screen returns to (none on first launch). */
   private startReturn: ScreenId | null = null;
   /** Where the controls guide returns to (null: straight back to the game). */
   private controlsReturn: ScreenId | null = null;
+  /** Called once, when the game engine is ready (the splash screen waits for it). */
+  private readyListeners: (() => void)[] = [];
 
   constructor(
     private readonly root: HTMLElement,
@@ -134,6 +136,20 @@ export class GameUi implements GameUiPort {
     this.playButton.removeAttribute('aria-busy');
     this.playButton.textContent = 'Play';
     if (this.current === 'start') this.playButton.focus({ preventScroll: true });
+    const listeners = this.readyListeners;
+    this.readyListeners = [];
+    for (const listener of listeners) listener();
+  }
+
+  /** Runs `listener` once the game engine is ready to play. */
+  onReady(listener: () => void): void {
+    if (this.controls) listener();
+    else this.readyListeners.push(listener);
+  }
+
+  /** Puts keyboard focus back on the open screen (after the splash screen has gone). */
+  focusScreen(): void {
+    if (this.current) this.screens[this.current].querySelector<HTMLElement>('[data-autofocus]')?.focus({ preventScroll: true });
   }
 
   /** The game engine could not be downloaded (e.g. the connection dropped): offer a reload. */
@@ -567,11 +583,11 @@ export class GameUi implements GameUiPort {
           { class: 'howto' },
           item(
             'Shoot:',
-            'press anywhere, drag back and let go. The striker flies the opposite way; drag further for a harder shot.',
+            'press anywhere off the striker, drag back and let go. The striker flies the opposite way; drag further for a harder shot.',
           ),
           item(
             'Where you shoot from:',
-            'your first shot is from the chalk line: drag along it (or use ← →) to place your striker. After that, every turn, you pick your striker up and put it down close beside any marble: touch a marble and drag round it (or use ← → round it, ↑ ↓ for the next marble).',
+            'to move your striker, press on the striker itself and drag it. Your first shot is from the chalk line: drag the striker along it (or use ← →). After that, every turn, you put your striker down close beside any marble: drag it round the marbles, or touch a marble to put it beside that one (or use ← → round it, ↑ ↓ for the next marble).',
           ),
           item(
             'Score:',
@@ -640,13 +656,16 @@ export class GameUi implements GameUiPort {
           row(
             pullIcon(),
             'Shoot',
-            'Press anywhere, drag back and let go. The striker flies the other way; drag further for more power.',
+            'Press anywhere off the striker, drag back and let go. The striker flies the other way; drag further for more power.',
           ),
-          row(slideIcon(), 'Place your striker', 'Your first shot: drag along the chalk line.', ['←', '→']),
+          row(slideIcon(), 'Move your striker', 'Press on the striker itself and drag it. First shot: along the chalk line.', [
+            '←',
+            '→',
+          ]),
           row(
             spotIcon(),
             'Move beside a marble',
-            'After that: touch any marble to put your striker close beside it, and drag round it to choose the side.',
+            'After that: drag the striker round the marbles, or touch any marble to put it close beside that one.',
             ['←', '→', '↑', '↓'],
           ),
           row(
@@ -655,7 +674,7 @@ export class GameUi implements GameUiPort {
             `Put a marble in the gaddha: +${r.gaddhaPoints}, and shoot again from a hand-span away.`,
           ),
           row(cameraIcon(), 'Camera view', 'Switch between Auto, Whole yard and Close-up.', ['C']),
-          row(menuIcon(), 'Menu', 'Pause, restart, or set up a new match.', ['Esc']),
+          row(menuIcon(), 'Menu', 'Pause, restart, or set up a new match. On a keyboard, R twice restarts.', ['Esc']),
         ),
         el(
           'p',

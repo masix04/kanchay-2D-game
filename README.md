@@ -15,14 +15,18 @@ npm test            # automated tests (headless, no browser needed)
 npm run test:browser  # build, then play it in real Chrome on phone and desktop screens
 npm run build       # production build → dist/
 npm run preview     # serve the production build
+npm run package     # build, then zip it → release/desi-kanchay-v<version>.zip
+npm run deploy:s3   # build, then upload to Amazon S3 (needs the AWS CLI and S3_BUCKET)
 ```
 
-The production build uses relative paths, so `dist/` also works through Laragon at
-`http://localhost/my-games/desi-kanchay/dist/`.
+The production build uses relative paths, so `dist/` works from any folder: Laragon at
+`http://localhost/my-games/desi-kanchay/dist/`, an S3 prefix, or a page of a games portal.
+**Exporting and hosting** (S3 + CloudFront, other hosts, embedding in a portal, installing as an app):
+see [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## How to play
 
-The game opens on a start screen. Choose who to play against (a friend on the same device, or the
+The game opens on a splash screen while it loads; tap, click or press a key to go on to the start screen. Choose who to play against (a friend on the same device, or the
 computer on Easy, Medium or Hard), enter names, pick each player's striker (All-round, Heavy or
 Light) and press the round striker picture to choose its look (Classic, Tiger eye, Ocean swirl, Candy
 stripe, Pearl, Night sky or Emerald; the look does not change play). Then pick a marble layout and what
@@ -40,32 +44,36 @@ and the striker closest to the gaddha wins if neither takes the lead. See
 
 | Action | Mouse / keyboard | Touch |
 |---|---|---|
-| Aim & shoot | Press anywhere, drag back, release (the striker shoots the opposite way) | Same, with a finger |
-| Slide the striker (first shot) | Press along the throwing line and drag, or `←` / `→` | Press along the line and drag |
-| Put the striker beside a marble (every later shot) | Click a marble and drag round it; `←` / `→` round it, `↑` / `↓` next marble | Touch a marble and drag round it |
-| Bonus shot: put the striker a hand-span away | Click a marble and drag out to between the two faint rings; same keys | Touch a marble and drag out |
+| Aim & shoot | Press anywhere **off** the striker, drag back, release (the striker shoots the opposite way) | Same, with a finger |
+| Move the striker | Press **on** the striker and drag it (a grab cursor shows over it); chevrons beside it show which way it goes | Same, with a finger |
+| Slide the striker (first shot) | Drag it along the throwing line, or `←` / `→` | Drag it along the line |
+| Put the striker beside a marble (every later shot) | Drag it round the marbles, or click a marble to jump beside it; `←` / `→` round it, `↑` / `↓` next marble | Drag it, or touch a marble |
+| Bonus shot: put the striker a hand-span away | Drag it to between the two faint rings; same keys | Drag it |
 | Choose your striker's look | Start screen: click the round striker picture by your name | Tap the striker picture |
 | Camera view (Auto / Whole yard / Close-up) | Camera button or `C` | Camera button |
 | Controls guide (pictures of every control) | ? button or `H` | ? button |
 | Sound on/off, volume, vibration | `M`, or Menu → Sound | Menu → Sound |
 | Cancel aim | `Esc`, or release with almost no pull | Release with almost no pull |
 | Menu (resume, restart, match setup, rules, full screen) | ☰ button or `Esc` | ☰ button |
-| Restart / play again | `R` | Menu → Restart match, or Play again |
+| Restart / play again | `R` twice mid-match (once after it ends) | Menu → Restart match, or Play again |
 | Full screen | `F` | Menu → Full screen (where the browser allows it) |
 
 ## Testing and performance (Milestone 7)
 
-- **Unit and integration tests** (`npm test`, 177 tests, a few seconds): rules, judging, physics, input,
+- **Unit and integration tests** (`npm test`, 184 tests, a few seconds): rules, judging, physics, input,
   the computer player, framing, settings, audio mixing and architecture checks, plus a **soak test**. The soak
   test plays 36 complete random matches with the real physics (wild shots, fouls, re-racks) and checks that every match ends validly,
   nothing leaves the courtyard, and the board always matches the score. A **determinism test** replays the same
   shots and requires an identical result to the last decimal, which a future leaderboard server needs to verify scores.
 - **Browser smoke test** (`npm run test:browser`): builds the game, serves it, and drives real Chrome on a portrait
-  phone, a landscape phone and a desktop. On each it starts a match, plays a shot, opens the menus, and fails on any
+  phone, a landscape phone and a desktop, and once against the computer. On each it waits for the splash screen and
+  taps to start, checks the app manifest and icons, starts a match, plays a shot (and
+  waits for the computer to take its turn), opens the menus, and fails on any
   error or failed request. It finds Chrome automatically, or uses `CHROME_PATH`.
-- **Fast start:** the start screen is plain HTML and appears at once (about 0.3 s; 0.8 s on a slow phone on 3G), while
-  the game engine loads behind it. **Play** shows "Loading…" until the game is ready, and offers **Reload** if the
-  download fails.
+- **Fast start:** the splash screen is part of the page itself, so it appears at once, before any script has
+  downloaded, while the game engine loads behind it. A marble rolls along a chalk line as loading goes on; when
+  the game is ready (about 1.4 s at the soonest, so the title can be read) it offers **Tap to start**. That
+  first tap also starts the sound, as browsers require. If the download fails it offers **Reload**.
 - **Caching:** the build splits Phaser (318 kB gzipped) and Matter.js (26 kB) from the game code (about 38 kB). An
   update to the game re-downloads only the small part.
 - **Measured** at Milestone 7, before the computer player and ground obstacles were added, in Chrome (emulated
@@ -81,8 +89,9 @@ and the striker closest to the gaddha wins if neither takes the lead. See
   the browser's own painting (the score card's pop animation), not in game code. It may be much smaller on a
   real phone's GPU; that is still to be measured on real devices.
 - Frame rates are measured in emulation only; check on a real mid-range Android phone and an iPhone.
-- The computer player works out its shot a little each frame, so it may think noticeably longer on a slow phone.
-  This is not yet measured on a real device.
+- The computer player works out its shot about 10 ms per frame, so the screen keeps drawing while it thinks. On
+  a desktop it decides in about 0.2 s (Easy), 0.5 s (Medium) and 1 s (Hard); a slow phone may take a few times
+  longer. This is not yet measured on a real device.
 
 ## Sound (Milestone 6)
 
@@ -111,8 +120,12 @@ Every sound is synthesised in code with the Web Audio API: no audio files to dow
 - **Built-in guidance:** the hint bar shows an icon for each thing you can do right now; every
   HUD button shows its keyboard shortcut on computers; the ? button opens a picture guide to
   the controls; and new players see an animated finger demonstrating the first shot.
-- **Drag from anywhere:** the pull is measured from where the finger first presses, so a
-  striker at the edge of the screen can still get a full-power shot.
+- **Move or aim, by where you press:** press on the striker to drag it to a new place; press
+  anywhere else to aim. The pull is measured from where the finger first presses, so a striker at
+  the edge of the screen can still get a full-power shot. On small screens the striker's touch
+  area grows to fingertip size. New players see a ghost finger show both gestures.
+- **Splash screen** with the name in English and Urdu, marbles round a gaddha, a loading line and the version
+  number. **Installable**: added to a phone's home screen, the game opens full screen from its own icon.
 - **Start screen** with opponent, player names, strikers and their looks, layout and ground pickers; **pause
   menu**; **how to play**; **game-over** screen with *Play again* and *Match setup*.
 
@@ -132,6 +145,9 @@ tests/           Vitest suites; physics runs headlessly in Node
 docs/RULES.md    The rules specification
 docs/KANCHAY_3D_HANDOFF.md  Plan for Kanchay 3D (Three.js), shared code and portal readiness
 docs/MULTIPLAYER_PLAN.md    Plan for online play with friends on their own devices (not built yet)
+docs/DEPLOY.md              Exporting the build and hosting it (S3 + CloudFront, other hosts, a portal)
+public/icons/  App and browser icons (painted by scripts/make-icons.mjs)
+scripts/       Browser smoke test, zip packaging, S3 upload, icon painting
 ```
 
 **Online play** (two friends, each on their own device) is planned but not built yet. The plan covers

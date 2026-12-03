@@ -20,8 +20,11 @@ export type Obstacle =
       readonly angle: number;
     };
 
+/** The things marbles bounce off: everything but bumps, which they roll over. */
+export type SolidObstacle = Exclude<Obstacle, { readonly kind: 'bump' }>;
+
 /** True for the things marbles bounce off (not bumps, which they roll over). */
-export const isSolid = (obstacle: Obstacle): boolean => obstacle.kind !== 'bump';
+export const isSolid = (obstacle: Obstacle): obstacle is SolidObstacle => obstacle.kind !== 'bump';
 
 /** Distance (cm) from a point to the obstacle's edge; 0 when the point is on or inside it. */
 export function distanceToObstacle(point: Vec2, obstacle: Obstacle): number {

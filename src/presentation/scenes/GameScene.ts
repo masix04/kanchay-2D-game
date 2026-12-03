@@ -66,7 +66,7 @@ import { SILENT, type SoundPort } from '../../audio/SoundPort';
 import { CoachView } from '../views/CoachView';
 import { BOWL_MARBLE_SCALE, MarbleView } from '../views/MarbleView';
 import { ObstacleView } from '../views/ObstacleView';
-import { StrikerGuideView } from '../views/StrikerGuideView';
+import { roundNearest, StrikerGuideView } from '../views/StrikerGuideView';
 
 const STRIKER_ID = 'striker';
 /** Pause after everything stops before the shot is judged, so the result is readable. */
@@ -76,6 +76,8 @@ const RESOLVE_MS = 950;
 /** A re-rack waits for the score popups, then the marbles pop back in one by one. */
 const RERACK_DELAY_MS = 700;
 const RERACK_EXTRA_MS = 900;
+/** Mid-match, a second R within this time (ms) restarts the match. */
+const RESTART_CONFIRM_MS = 2200;
 /** Delay between marbles popping into place when a match starts. */
 const RACK_STAGGER_MS = 70;
 /** On screens where a marble would be smaller than this (CSS px), the camera zooms in on the play area. */
@@ -176,6 +178,8 @@ export class GameScene extends Phaser.Scene implements GameControls {
   /** Index into `players` of who breaks (shoots first) in the next match. */
   private firstShooter = 0;
   private phase: ScenePhase = 'ready';
+  /** Mid-match, R restarts only when pressed twice: the first press arms it until this time (ms). */
+  private restartArmedUntil = 0;
   private phaseTimerMs = 0;
   /** Marbles that fell into the gaddha during the current shot. */
   private gaddhaDrops: string[] = [];
@@ -219,7 +223,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
       AIM,
       {
         line: TABLE.throwingLine,
-        bandWidth: PLACEMENT.bandWidth,
+        pickRadius: PLACEMENT.pickRadius,
         keyStep: PLACEMENT.keyStep,
         clear: (point) => this.clearSpot(point, this.activePlayer.id),
         near: {
@@ -245,6 +249,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
       down: (p) => this.onPointerDown(p),
       move: (p) => this.onPointerMove(p),
       up: () => this.onPointerUp(),
+      hover: (p) => this.onHover(p),
     });
     const stopCaptures = this.world.onCapture((e) => this.onCapture(e));
     const stopCollisions = this.world.onCollision((e) => this.onCollision(e));
@@ -280,11 +285,19 @@ export class GameScene extends Phaser.Scene implements GameControls {
     this.updateCamera(deltaMs, false);
 
     const radius = this.strikerType(this.activePlayer.id).radius;
+    this.control.setPickRadius(this.pickRadius(radius));
     this.aimView.render(this.control.aim, radius);
     const showCoach =
       this.coachEnabled && this.phase === 'ready' && this.control.mode === 'idle' && !this.isComputerTurn;
     this.coach.render(
-      showCoach ? { striker: this.control.strikerPosition, target: TABLE.gaddhaCenter } : null,
+      showCoach
+        ? {
+            striker: this.control.strikerPosition,
+            target: TABLE.gaddhaCenter,
+            pickRadius: this.control.pickRadius,
+            slide: this.slideDirection(),
+          }
+        : null,
       time,
     );
     const placement = this.control.placementKind;
@@ -534,16 +547,16 @@ export class GameScene extends Phaser.Scene implements GameControls {
       const leader = this.opponentOf(player.id).name;
       items.push({ icon: 'star', text: `${leader} reached ${this.match.rules.winningScore} — one shot to catch up!` });
     }
-    items.push({ icon: 'pull', text: isCoarsePointer() ? 'Drag back, let go' : 'Drag back, release' });
+    const touch = isCoarsePointer();
     if (this.control.placementKind === 'line') {
-      items.push({ icon: 'slide', text: 'Slide on the line to move', keys: ['←', '→'] });
+      items.push({ icon: 'slide', text: 'Move: drag the striker along the line', keys: ['←', '→'] });
     } else {
-      const press = isCoarsePointer() ? 'Touch' : 'Click';
       const text = this.match.isBonusShot
-        ? `${press} a marble and drag to place it`
-        : `${press} a marble to move beside it`;
+        ? 'Move: drag the striker round the marbles'
+        : `Move: drag the striker, or ${touch ? 'tap' : 'click'} a marble`;
       items.push({ icon: 'spot', text, keys: ['←', '→', '↑', '↓'] });
     }
+    items.push({ icon: 'pull', text: `Shoot: press off the striker, drag back, ${touch ? 'let go' : 'release'}` });
     return items;
   }
 
@@ -632,7 +645,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
     turn.aimMs += deltaMs;
     // Drawn through the same controls a person uses, so its pull is on show.
     const anchor = this.control.strikerPosition;
-    if (this.control.mode === 'idle') this.control.press(anchor);
+    if (this.control.mode === 'idle') this.control.aimFrom(anchor);
     const t = Math.min(1, turn.aimMs / COMPUTER.drawMs);
     const pull = t * t * (3 - 2 * t) * shot.power * AIM.maxPullDistance;
     this.control.move(sub(anchor, scale(shot.direction, pull)));
@@ -914,7 +927,7 @@ export class GameScene extends Phaser.Scene implements GameControls {
   private bindKeys(): void {
     const keyboard = this.input.keyboard;
     if (!keyboard) return;
-    keyboard.on('keydown-R', () => (this.phase === 'over' ? this.playAgain() : this.restartMatch()));
+    keyboard.on('keydown-R', () => this.restartKey());
     keyboard.on('keydown-ESC', () => {
       if (this.control.mode !== 'idle' && !this.isComputerTurn) this.control.cancel();
       else if (this.phase !== 'over') this.ui.openMenu();
@@ -939,6 +952,52 @@ export class GameScene extends Phaser.Scene implements GameControls {
     keyboard.on('keydown-DOWN', () => move('next', -1));
     keyboard.on('keydown-W', () => move('next', 1));
     keyboard.on('keydown-S', () => move('next', -1));
+  }
+
+  /**
+   * R plays again once a match is over. Mid-match it must be pressed twice, so a
+   * stray key press can never wipe out a game.
+   */
+  private restartKey(): void {
+    if (this.phase === 'over') {
+      this.playAgain();
+      return;
+    }
+    const now = this.time.now;
+    if (now < this.restartArmedUntil) {
+      this.restartArmedUntil = 0;
+      this.restartMatch();
+      return;
+    }
+    this.restartArmedUntil = now + RESTART_CONFIRM_MS;
+    this.ui.showBanner('Press R again to restart the match', 0xfacc15, RESTART_CONFIRM_MS);
+  }
+
+  /** Mouse over the striker: a grab cursor shows it can be picked up and moved. */
+  private onHover(point: Vec2): void {
+    const canMove = this.phase === 'ready' && !this.isComputerTurn && this.control.isOnStriker(point);
+    this.input.setDefaultCursor(canMove ? 'grab' : 'default');
+  }
+
+  /**
+   * How close to the striker a press picks it up (cm): a little more than the
+   * striker, at least a fingertip on screen, never so much that aiming from just
+   * behind it becomes hard.
+   */
+  private pickRadius(strikerRadius: number): number {
+    const cssPerCm = this.viewport.px(1) * (this.cameraNow?.zoom ?? 1);
+    const fingertip = PLACEMENT.pickMinCssPx / cssPerCm;
+    const most = strikerRadius + PLACEMENT.pickMaxExtra;
+    return Math.min(most, Math.max(PLACEMENT.pickRadius, strikerRadius + 0.5, fingertip));
+  }
+
+  /** The way the striker can be dragged from where it lies: along the line, or round the marble it is beside. */
+  private slideDirection(): Vec2 {
+    if (this.control.placementKind === 'line') return { x: 1, z: 0 };
+    return roundNearest(
+      this.control.strikerPosition,
+      this.targetMarbles().map((m) => m.position),
+    );
   }
 
   // --- Helpers --------------------------------------------------------------

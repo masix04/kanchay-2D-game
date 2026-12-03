@@ -4,8 +4,8 @@
  *
  * The world is laid out in "design pixels" (the 1280 × 720 courtyard). On a
  * big screen the whole courtyard is shown. On a small screen that would make
- * the marbles tiny, so the camera zooms in on the play area (the shooting ring
- * plus a margin) and fits it into the space the HUD leaves free. Portrait
+ * the marbles tiny, so the camera zooms in on the play area (the marbles
+ * and the throwing line, plus a margin) and fits it into the space the HUD leaves free. Portrait
  * phones then show the play area across the full width, with the scoreboard
  * above it and hints below.
  *

@@ -231,7 +231,10 @@ both games run the same flow, including timings, banners, hints and the coach de
   Optional: two-finger orbit and pinch zoom, but only when no aim is in progress.
 - Track only the first pointer, as `PointerInput` does, so a second finger cannot disturb a
   shot.
-- Keep the keyboard map identical to 2D: ← → slide, `Esc` cancel aim / menu, `R` restart,
+- Keep the gestures identical to 2D: a press **on** the striker drags it to a new place
+  (`StrikerControl.isOnStriker`; keep the pick-up area fingertip-sized with
+  `setPickRadius`), a press anywhere else aims, and the computer aims with `aimFrom`.
+- Keep the keyboard map identical to 2D: ← → slide, `Esc` cancel aim / menu, `R` twice restart,
   `F` full screen, `C` camera, `H` controls guide.
 
 ---

@@ -10,6 +10,10 @@
 export const BRAND = {
   title: 'Desi Kanchay',
   subtitle: 'Bantay / Marbles game',
+  /** The name in Urdu, shown on the splash screen. */
+  urdu: 'دیسی کنچے',
+  /** Home-screen name when installed as an app (kept short so phones do not cut it off). */
+  shortName: 'Desi Kanchay',
   /** Store and search description; lists every spelling people search for. */
   description:
     'Desi Kanchay (Kanche, Bantay) — the traditional Pakistani courtyard marbles game.',

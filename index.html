@@ -6,19 +6,369 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#3b2a1a" />
+    <meta name="theme-color" content="%THEME_COLOR%" />
+    <meta name="description" content="%BRAND_DESCRIPTION%" />
+    <!-- Added to a home screen, the game opens full screen like an installed app. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta
-      name="description"
-      content="Desi Kanchay (Kanche, Bantay) — the traditional Pakistani courtyard marbles game."
-    />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><radialGradient id='g' cx='.35' cy='.32' r='.75'><stop offset='0' stop-color='%23a9c8ff'/><stop offset='.45' stop-color='%232f6fd6'/><stop offset='1' stop-color='%23122c63'/></radialGradient></defs><circle cx='32' cy='32' r='29' fill='url(%23g)'/><path d='M32 32 18 14M32 32l22 4M32 32 26 56' stroke='%23fff' stroke-width='5' stroke-linecap='round' opacity='.85'/><circle cx='23' cy='20' r='6' fill='%23fff' opacity='.7'/></svg>" />
-    <title>Desi Kanchay — Bantay / Marbles game</title>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="%BRAND_TITLE%" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <title>%BRAND_TITLE% — %BRAND_SUBTITLE%</title>
+    <style>
+      /* The splash screen. Inline, so it paints with the page before any script or stylesheet loads. */
+      .splash {
+        --sp-gold: #f3c46a;
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+          env(safe-area-inset-left, 0px);
+        box-sizing: border-box;
+        overflow: hidden;
+        color: #fff8ec;
+        font-family: system-ui, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+        text-align: center;
+        cursor: default;
+        user-select: none;
+        -webkit-user-select: none;
+        /* Packed earth in afternoon sun: light from the top-left, grit, a soft vignette. */
+        background:
+          radial-gradient(ellipse 70% 55% at 18% 8%, rgba(255, 224, 168, 0.26), rgba(255, 224, 168, 0) 70%),
+          radial-gradient(ellipse 90% 80% at 50% 50%, rgba(30, 16, 6, 0) 45%, rgba(30, 16, 6, 0.6) 100%),
+          radial-gradient(circle, rgba(40, 24, 10, 0.22) 0 1px, rgba(40, 24, 10, 0) 1.6px) 0 0 / 23px 19px,
+          radial-gradient(circle, rgba(255, 236, 200, 0.1) 0 1px, rgba(255, 236, 200, 0) 1.6px) 7px 11px / 31px 27px,
+          radial-gradient(circle, rgba(40, 24, 10, 0.16) 0 1.6px, rgba(40, 24, 10, 0) 2.4px) 13px 5px / 53px 47px,
+          linear-gradient(170deg, #93693f, #6e5135 60%, #5b4129);
+      }
+      .splash.is-ready {
+        cursor: pointer;
+      }
+      .splash.is-leaving {
+        pointer-events: none;
+        animation: sp-leave 0.5s ease-in forwards;
+      }
+
+      /* A ring of marbles round the gaddha; one rolls in and drops. */
+      .sp-scene {
+        position: relative;
+        width: 250px;
+        height: 150px;
+        margin-bottom: 4px;
+        animation: sp-rise 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+      }
+      .sp-pit {
+        position: absolute;
+        left: 50%;
+        top: 58%;
+        width: 92px;
+        height: 42px;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: radial-gradient(ellipse at 50% 35%, #120a04 0 45%, #2c1b0d 70%, #4f361f 100%);
+        box-shadow:
+          0 3px 0 rgba(255, 228, 180, 0.22),
+          0 -2px 6px rgba(0, 0, 0, 0.4) inset;
+      }
+      .sp-m {
+        --s: 26px;
+        position: absolute;
+        left: calc(50% + var(--x));
+        top: calc(58% + var(--y));
+        width: var(--s);
+        height: var(--s);
+        margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+        border-radius: 50%;
+        overflow: hidden;
+        background: var(--c1);
+        box-shadow:
+          inset -3px -5px 8px rgba(0, 0, 0, 0.45),
+          inset 2px 2px 4px rgba(255, 255, 255, 0.35),
+          0 6px 5px -2px rgba(0, 0, 0, 0.45);
+        animation: sp-bob 1.8s ease-in-out calc(var(--i) * -0.26s) infinite;
+      }
+      /* The coloured swirl inside the glass turns; the highlight stays where the sun is. */
+      .sp-m::before {
+        content: '';
+        position: absolute;
+        inset: 14%;
+        border-radius: 50%;
+        background: conic-gradient(from 0deg, var(--c2), transparent 18%, var(--c2) 33%, transparent 52%, var(--c2) 70%, transparent 86%);
+        opacity: 0.85;
+        animation: sp-spin 3.2s linear infinite;
+      }
+      .sp-m::after {
+        content: '';
+        position: absolute;
+        left: 18%;
+        top: 14%;
+        width: 32%;
+        height: 26%;
+        border-radius: 50%;
+        background: radial-gradient(ellipse, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 70%);
+      }
+      .sp-m.sp-drop {
+        --s: 22px;
+        animation: sp-drop 3s cubic-bezier(0.5, 0, 0.6, 1) infinite;
+      }
+
+      .sp-title {
+        margin: 0;
+        font-size: clamp(42px, 12vw, 78px);
+        font-weight: 900;
+        line-height: 1;
+        letter-spacing: 0.01em;
+        color: var(--sp-gold);
+        background: linear-gradient(#fff0c2, #f3c46a 48%, #c78526);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        filter: drop-shadow(0 3px 0 #4e2d0e) drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
+        animation: sp-pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.15s both;
+      }
+      .sp-urdu {
+        margin: 2px 0 0;
+        font-family: 'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Urdu Typesetting', 'Noto Naskh Arabic', serif;
+        font-size: clamp(24px, 6vw, 34px);
+        line-height: 1.5;
+        color: #fff1d6;
+        text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+        animation: sp-fade 0.6s ease-out 0.45s both;
+      }
+      .sp-sub {
+        margin: 0;
+        font-size: clamp(13px, 3.4vw, 16px);
+        font-weight: 600;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #e8d5b5;
+        animation: sp-fade 0.6s ease-out 0.6s both;
+      }
+
+      /* The loading bar is a chalk throwing line; a marble rolls along it into a little gaddha. */
+      .sp-load {
+        margin-top: 26px;
+        width: min(300px, 72vw);
+        animation: sp-fade 0.5s ease-out 0.5s both;
+      }
+      .sp-track {
+        --p: 0;
+        position: relative;
+        height: 22px;
+      }
+      .sp-track::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 22px;
+        top: 50%;
+        height: 4px;
+        margin-top: -2px;
+        border-radius: 2px;
+        background:
+          repeating-linear-gradient(90deg, rgba(255, 252, 240, 0.85) 0 9px, rgba(255, 252, 240, 0.5) 9px 11px, rgba(255, 252, 240, 0.8) 11px 17px, rgba(255, 252, 240, 0.35) 17px 19px);
+        filter: blur(0.3px);
+        opacity: 0.9;
+      }
+      .sp-track::after {
+        content: '';
+        position: absolute;
+        right: 0;
+        top: 50%;
+        width: 20px;
+        height: 10px;
+        margin-top: -4px;
+        border-radius: 50%;
+        background: radial-gradient(ellipse at 50% 35%, #120a04 0 50%, #3a2513 100%);
+        box-shadow: 0 2px 0 rgba(255, 228, 180, 0.22);
+      }
+      .sp-roller {
+        --s: 16px;
+        position: absolute;
+        top: 50%;
+        left: calc(var(--p) * (100% - 18px) + 8px);
+        width: var(--s);
+        height: var(--s);
+        margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+        border-radius: 50%;
+        background:
+          radial-gradient(circle at 32% 28%, #fff 0 12%, rgba(255, 255, 255, 0) 30%),
+          conic-gradient(from calc(var(--p) * 900deg), #ffd36a, #e9452f 25%, #ffd36a 50%, #e9452f 75%, #ffd36a);
+        box-shadow:
+          inset -2px -3px 4px rgba(0, 0, 0, 0.45),
+          0 3px 3px rgba(0, 0, 0, 0.4);
+        transition: left 0.15s linear;
+      }
+      .splash.is-ready .sp-roller {
+        animation: sp-sink 0.35s ease-in forwards;
+      }
+      .sp-status {
+        min-height: 1.4em;
+        margin: 8px 0 0;
+        font-size: 14px;
+        color: #e8d5b5;
+      }
+
+      .sp-start {
+        margin-top: 18px;
+        padding: 14px 30px;
+        border: 0;
+        border-radius: 999px;
+        font: 800 clamp(17px, 4.5vw, 21px) / 1 system-ui, 'Segoe UI', Roboto, sans-serif;
+        letter-spacing: 0.04em;
+        color: #3a230d;
+        background: linear-gradient(#ffe39c, #f3c46a 55%, #d99a37);
+        box-shadow:
+          0 4px 0 #8a5a1c,
+          0 10px 22px rgba(0, 0, 0, 0.4);
+        cursor: pointer;
+        animation: sp-pulse 1.6s ease-in-out infinite;
+      }
+      /* Hidden until loaded, but its space is kept so nothing jumps when it appears. */
+      .sp-start[hidden] {
+        display: inline-block;
+        visibility: hidden;
+      }
+      .sp-start:focus-visible {
+        outline: 2px solid rgba(255, 248, 236, 0.75);
+        outline-offset: 4px;
+      }
+      .sp-mouse {
+        display: none;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .sp-touch {
+          display: none;
+        }
+        .sp-mouse {
+          display: inline;
+        }
+      }
+      .sp-version {
+        position: absolute;
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+        margin: 0;
+        font-size: 12px;
+        color: rgba(255, 248, 236, 0.45);
+      }
+
+      /* Short screens (phones held sideways): smaller art so everything fits. */
+      @media (max-height: 460px) {
+        .splash {
+          gap: 2px;
+        }
+        .sp-scene {
+          transform: scale(0.6);
+          margin: -30px 0 -34px;
+        }
+        .sp-title {
+          font-size: clamp(32px, 10vh, 46px);
+        }
+        .sp-urdu {
+          margin: 0;
+          font-size: 20px;
+          line-height: 1.4;
+        }
+        .sp-sub {
+          font-size: 12px;
+        }
+        .sp-load {
+          margin-top: 6px;
+        }
+        .sp-status {
+          margin-top: 2px;
+        }
+        .sp-start {
+          margin-top: 6px;
+          padding: 11px 26px;
+        }
+      }
+
+      @keyframes sp-bob {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-5px); }
+      }
+      @keyframes sp-spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes sp-drop {
+        0% { transform: translate(-150px, 64px) scale(1.1); opacity: 0; }
+        12% { opacity: 1; }
+        58% { transform: translate(0, 0) scale(1); opacity: 1; filter: brightness(1); }
+        72% { transform: translate(0, 6px) scale(0.55); opacity: 0.9; filter: brightness(0.35); }
+        78%, 100% { transform: translate(0, 8px) scale(0.4); opacity: 0; filter: brightness(0.2); }
+      }
+      @keyframes sp-sink {
+        to { transform: translateY(2px) scale(0.45); opacity: 0; filter: brightness(0.3); }
+      }
+      @keyframes sp-rise {
+        from { transform: translateY(24px) scale(0.85); opacity: 0; }
+      }
+      @keyframes sp-pop {
+        from { transform: scale(0.6); opacity: 0; }
+      }
+      @keyframes sp-fade {
+        from { transform: translateY(8px); opacity: 0; }
+      }
+      @keyframes sp-pulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.05); }
+      }
+      @keyframes sp-leave {
+        to { opacity: 0; transform: scale(1.08); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash *,
+        .splash *::before,
+        .splash.is-leaving {
+          animation-duration: 0.01s !important;
+          animation-iteration-count: 1 !important;
+        }
+        .sp-m.sp-drop {
+          display: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="game"></div>
     <div id="vignette" aria-hidden="true"></div>
     <div id="ui"></div>
+    <div id="splash" class="splash" role="dialog" aria-modal="true" aria-labelledby="splash-title" aria-describedby="splash-status">
+      <div class="sp-scene" aria-hidden="true">
+        <div class="sp-pit"></div>
+        <i class="sp-m" style="--i: 0; --x: 0px; --y: -42px; --s: 23px; --c1: #2f6fd6; --c2: #cfe0ff"></i>
+        <i class="sp-m" style="--i: 1; --x: 74px; --y: -26px; --s: 24px; --c1: #1f8a5b; --c2: #bff2d6"></i>
+        <i class="sp-m" style="--i: 6; --x: -74px; --y: -26px; --s: 24px; --c1: #d8487f; --c2: #ffd3e4"></i>
+        <i class="sp-m sp-drop" style="--x: 0px; --y: 0px; --c1: #f0a830; --c2: #fff1c4"></i>
+        <i class="sp-m" style="--i: 2; --x: 94px; --y: 9px; --s: 27px; --c1: #7a3fc0; --c2: #e6d2ff"></i>
+        <i class="sp-m" style="--i: 5; --x: -94px; --y: 9px; --s: 27px; --c1: #e06a2a; --c2: #ffe0c6"></i>
+        <i class="sp-m" style="--i: 3; --x: 41px; --y: 38px; --s: 30px; --c1: #16a3b8; --c2: #d4f7ff"></i>
+        <i class="sp-m" style="--i: 4; --x: -41px; --y: 38px; --s: 30px; --c1: #c9352c; --c2: #ffe1a8"></i>
+      </div>
+      <h1 id="splash-title" class="sp-title">%BRAND_TITLE%</h1>
+      <p class="sp-urdu" lang="ur" dir="rtl">%BRAND_URDU%</p>
+      <p class="sp-sub">%BRAND_SUBTITLE%</p>
+      <div class="sp-load">
+        <div class="sp-track" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <i class="sp-roller"></i>
+        </div>
+        <p id="splash-status" class="sp-status" aria-live="polite">Loading…</p>
+      </div>
+      <button type="button" class="sp-start" hidden>
+        <span class="sp-touch">Tap to start</span><span class="sp-mouse">Click or press any key</span>
+      </button>
+      <p class="sp-version">v%APP_VERSION%</p>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

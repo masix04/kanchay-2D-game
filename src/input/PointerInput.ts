@@ -6,6 +6,8 @@ export interface PointerHandlers {
   down(point: Vec2): void;
   move(point: Vec2): void;
   up(point: Vec2): void;
+  /** The mouse moved with no button held (never called for touch). */
+  hover?(point: Vec2): void;
 }
 
 /**
@@ -49,6 +51,10 @@ export class PointerInput {
   }
 
   private onMove(pointer: Phaser.Input.Pointer): void {
+    if (this.activePointerId === null && !pointer.wasTouch && !pointer.isDown) {
+      this.handlers.hover?.(this.toWorld(pointer));
+      return;
+    }
     if (pointer.id !== this.activePointerId) return;
     this.handlers.move(this.toWorld(pointer));
   }
